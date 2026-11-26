@@ -55,7 +55,7 @@ shared.MAX_PREDICTION_LIMIT = 10.00
 
 shared.hitboxExpanded = false
 shared.hitboxSizeValue = 15.0
-shared.MAX_HITBOX_LIMIT = 120.0
+shared.MAX_HITBOX_LIMIT = 250.0
 shared.MIN_HITBOX_LIMIT = 2.0
 shared.originalHitboxData = {}
 
@@ -70,9 +70,11 @@ shared.locked = false; shared.autolockEnabled = false
 shared.friendCheckEnabled = false; shared.wallCheckEnabled = false; shared.teamCheckEnabled = false
 shared.wallEspEnabled = false
 shared.crosshairEnabled = true; shared.espMasterEnabled = true
-shared.ESP_TRANSPARENCY = 0.35 -- NEW: 0 = solid, 1 = invisible
+shared.ESP_TRANSPARENCY = 0.35 -- 0 = solid, 1 = invisible
+shared.ESP_MAX_DISTANCE = 10000 -- studs
 shared.menuExpanded = false
 shared.targetMode = "Players"
+shared.targetModeList = {"Players", "NPCs", "Players+NPCs", "Objects", "All"}
 shared.target = nil; shared.lockConnection = nil; shared.fovEnabled = true
 shared.autolockCooldownActive = false
 
@@ -95,9 +97,128 @@ local textSyncList = {}
 local colorManagedButtons = {}
 local customKeybindRegistry = {}
 
+-- Settings persistence (only works on executors that provide readfile/writefile)
+local HttpService = game:GetService("HttpService")
+local CONFIG_FILE = "QuantumCamlockConfig.json"
+local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitboxSizeValue", "ESP_TRANSPARENCY", "ESP_MAX_DISTANCE",
+	"crosshairEnabled", "fovEnabled", "espMasterEnabled", "wallEspEnabled", "wallCheckEnabled", "teamCheckEnabled",
+	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex"}
+
+local function saveConfig()
+	if not writefile then return end
+	local data = {}
+	for _, k in ipairs(SAVED_KEYS) do data[k] = shared[k] end
+	pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(data)) end)
+end
+
+local function loadConfig()
+	if not (isfile and readfile and isfile(CONFIG_FILE)) then return end
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(CONFIG_FILE)) end)
+	if not ok or type(data) ~= "table" then return end
+	for _, k in ipairs(SAVED_KEYS) do
+		if data[k] ~= nil and type(data[k]) == type(shared[k]) then shared[k] = data[k] end
+	end
+	shared.FOV_RADIUS = math.clamp(shared.FOV_RADIUS, shared.MIN_FOV_LIMIT, shared.MAX_FOV_LIMIT)
+	shared.SMOOTHNESS_VALUE = math.clamp(shared.SMOOTHNESS_VALUE, 0, shared.MAX_SMOOTHNESS_LIMIT)
+	shared.PREDICTION_VALUE = math.clamp(shared.PREDICTION_VALUE, 0, shared.MAX_PREDICTION_LIMIT)
+	shared.hitboxSizeValue = math.clamp(shared.hitboxSizeValue, shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT)
+	shared.ESP_TRANSPARENCY = math.clamp(shared.ESP_TRANSPARENCY, 0, 1)
+	shared.ESP_MAX_DISTANCE = math.clamp(shared.ESP_MAX_DISTANCE, 50, 10000)
+	if not table.find(shared.targetModeList, shared.targetMode) then shared.targetMode = "Players" end
+	shared.lockModalityIndex = math.clamp(math.floor(shared.lockModalityIndex), 1, #shared.lockModalityList)
+	shared.targetPartIndex = math.clamp(math.floor(shared.targetPartIndex), 1, #shared.targetPartList)
+	shared.lockModalityMode = shared.lockModalityList[shared.lockModalityIndex]
+	shared.targetPartName = shared.targetPartList[shared.targetPartIndex]
+end
+loadConfig()
+
 function shared.isWallBetween(part)
 	local res = workspace:Raycast(camera.CFrame.Position, part.Position - camera.CFrame.Position, shared.wallCheckParams)
-	return (res and res.Instance and not res.Instance:IsDescendantOf(part.Parent)) and true or false
+	if not res or not res.Instance then return false end
+	local owner = part.Parent
+	if res.Instance == part or (owner and owner ~= workspace and res.Instance:IsDescendantOf(owner)) then return false end
+	return true
+end
+
+-- Shared NPC list, rescanned at most once per second (replaces many per-frame GetDescendants calls)
+local npcCache, npcCacheTime = {}, 0
+local lastHitboxRefresh = 0
+function shared.getNpcList()
+	if tick() - npcCacheTime > 1 then
+		npcCacheTime = tick()
+		table.clear(npcCache)
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and d ~= localPlayer.Character and not Players:GetPlayerFromCharacter(d) then
+				table.insert(npcCache, d)
+			end
+		end
+	end
+	return npcCache
+end
+
+-- Target mode helpers
+local function modePlayers() local m = shared.targetMode return m == "Players" or m == "Players+NPCs" or m == "All" end
+local function modeNpcs() local m = shared.targetMode return m == "NPCs" or m == "Players+NPCs" or m == "All" end
+local function modeObjects() local m = shared.targetMode return m == "Objects" or m == "All" end
+
+-- Object detection: anything that isn't a Humanoid but carries a health value
+-- (a Health/HP attribute or a NumberValue/IntValue named like that)
+local HP_NAMES = {"Health", "health", "HP", "hp", "CurrentHealth"}
+local MAXHP_NAMES = {"MaxHealth", "maxHealth", "MaxHP", "maxHP"}
+local HP_SET = {}
+for _, n in ipairs(HP_NAMES) do HP_SET[n] = true end
+
+local function readNumber(inst, names)
+	for _, n in ipairs(names) do
+		local v = inst:GetAttribute(n)
+		if type(v) == "number" then return v end
+		local c = inst:FindFirstChild(n)
+		if c and (c:IsA("NumberValue") or c:IsA("IntValue")) then return c.Value end
+	end
+	return nil
+end
+function shared.readObjectHealth(inst) return readNumber(inst, HP_NAMES), readNumber(inst, MAXHP_NAMES) end
+
+function shared.getObjectPart(inst)
+	if inst:IsA("BasePart") then return inst end
+	if inst:IsA("Model") then return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true) end
+	return nil
+end
+
+local objectCache, objectCacheTime, objectScanning = {}, 0, false
+function shared.getObjectList()
+	if not objectScanning and tick() - objectCacheTime > 3 then
+		objectScanning = true
+		task.spawn(function()
+			pcall(function()
+				local list, seen, n = {}, {}, 0
+				for _, d in ipairs(workspace:GetDescendants()) do
+					n += 1
+					if n % 3000 == 0 then task.wait() end -- spread the scan over several frames
+					local cand
+					if d:IsA("NumberValue") or d:IsA("IntValue") then
+						if HP_SET[d.Name] then cand = d.Parent end
+					elseif d:IsA("Model") or d:IsA("BasePart") then
+						for k, v in pairs(d:GetAttributes()) do
+							if HP_SET[k] and type(v) == "number" then cand = d; break end
+						end
+					end
+					if cand and not seen[cand] and (cand:IsA("Model") or cand:IsA("BasePart")) and cand ~= localPlayer.Character
+						and not cand:FindFirstChildOfClass("Humanoid") then
+						local anc = cand:FindFirstAncestorWhichIsA("Model")
+						if not (anc and anc:FindFirstChildOfClass("Humanoid")) then
+							seen[cand] = true
+							table.insert(list, cand)
+						end
+					end
+				end
+				objectCache = list
+				objectCacheTime = tick()
+			end)
+			objectScanning = false
+		end)
+	end
+	return objectCache
 end
 
 -- ============================================================================
@@ -209,18 +330,16 @@ function shared.refreshHitboxState()
 	end
 
 	local currentEntities = {}
-	if shared.targetMode == "Players" or shared.targetMode == "All" then
+	if modePlayers() then
 		for _, p in ipairs(Players:GetPlayers()) do
 			if p ~= localPlayer and p.Character then
 				currentEntities[p.Character] = p
 			end
 		end
 	end
-	if shared.targetMode == "NPCs" or shared.targetMode == "All" then
-		for _, d in ipairs(workspace:GetDescendants()) do
-			if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and d ~= localPlayer.Character and not Players:GetPlayerFromCharacter(d) then
-				currentEntities[d] = false
-			end
+	if modeNpcs() then
+		for _, d in ipairs(shared.getNpcList()) do
+			if d.Parent then currentEntities[d] = false end
 		end
 	end
 
@@ -274,18 +393,16 @@ function shared.getClosestTarget(ignoreFov)
 		end
 	end
 
-	if shared.targetMode == "Players" or shared.targetMode == "All" then
+	if modePlayers() then
 		for _, p in ipairs(Players:GetPlayers()) do
 			if p ~= localPlayer and p.Character then
 				checkChar(p.Character, p)
 			end
 		end
 	end
-	if shared.targetMode == "NPCs" or shared.targetMode == "All" then
-		for _, d in ipairs(workspace:GetDescendants()) do
-			if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and d ~= localChar and not Players:GetPlayerFromCharacter(d) then
-				checkChar(d, nil)
-			end
+	if modeNpcs() then
+		for _, d in ipairs(shared.getNpcList()) do
+			if d.Parent then checkChar(d, nil) end
 		end
 	end
 	return closestTarget
@@ -311,119 +428,167 @@ local function getEquippedWeapon(char)
 	return "UNARMED"
 end
 
-function shared.makeEsp(obj, isPlayer)
-	if not obj or obj == localPlayer or obj == localPlayer.Character then return end
-	local char = isPlayer and obj.Character or obj
-	-- FIX: don't build (and leak) ESP objects for characters that have no Head yet
-	if not char or not char:FindFirstChild("Head") then return end
+local function isAliveChar(char)
+	local h = char and char:FindFirstChildOfClass("Humanoid")
+	return h ~= nil and h.Health > 0
+end
+
+-- kind: "player", "npc" or "object"
+function shared.makeEsp(obj, kind)
+	if not obj or obj == localPlayer then return end
+	local isPlayer, isObject = kind == "player", kind == "object"
+	local owner = isPlayer and obj.Character or obj
+	if not owner or owner == localPlayer.Character then return end
+
+	local adornee = isObject and shared.getObjectPart(owner) or owner:FindFirstChild("Head")
+	if not adornee then return end
 
 	local identifier = (isPlayer and obj.Name or obj.Name .. "_" .. tostring(obj:GetDebugId())) .. "_ESP"
 	local existing = CoreGui:FindFirstChild(identifier)
 	if existing then existing:Destroy() end
 
-	local ESPholder = Instance.new("Folder")
-	ESPholder.Name = identifier; ESPholder.Parent = CoreGui
+	local holder = Instance.new("Folder")
+	holder.Name = identifier; holder.Parent = CoreGui
 
-	local characterHighlight = Instance.new("Highlight")
-	characterHighlight.Adornee = char
-	characterHighlight.FillTransparency = 0.85
-	characterHighlight.OutlineTransparency = 0.15
-	characterHighlight.Parent = ESPholder
+	local highlight = Instance.new("Highlight")
+	highlight.Adornee = owner; highlight.FillTransparency = 0.85; highlight.OutlineTransparency = 0.15; highlight.Parent = holder
 
 	local adornments = {}
-	for _, part in pairs(char:GetChildren()) do
-		if part:IsA("BasePart") then
-			local box = Instance.new("BoxHandleAdornment")
-			box.Parent = ESPholder; box.Adornee = part; box.AlwaysOnTop = true
-			box.ZIndex = 10; box.Size = part.Size; box.Transparency = shared.ESP_TRANSPARENCY
-			table.insert(adornments, box)
+	if not isObject then -- per-part boxes only for characters (objects can have hundreds of parts)
+		for _, part in pairs(owner:GetChildren()) do
+			if part:IsA("BasePart") then
+				local box = Instance.new("BoxHandleAdornment")
+				box.Parent = holder; box.Adornee = part; box.AlwaysOnTop = true
+				box.ZIndex = 10; box.Size = part.Size; box.Transparency = shared.ESP_TRANSPARENCY
+				table.insert(adornments, box)
+			end
 		end
 	end
 
-	local head = char:FindFirstChild("Head")
-	local BillboardGui = Instance.new("BillboardGui")
-	local TextLabel = Instance.new("TextLabel")
-	BillboardGui.Adornee = head; BillboardGui.Parent = ESPholder
-	BillboardGui.Size = UDim2.new(0, 150, 0, 150); BillboardGui.StudsOffset = Vector3.new(0, 1.5, 0); BillboardGui.AlwaysOnTop = true
-	TextLabel.Parent = BillboardGui; TextLabel.BackgroundTransparency = 1; TextLabel.Position = UDim2.new(0, -25, 0, -50)
-	TextLabel.Size = UDim2.new(0, 200, 0, 100); TextLabel.Font = Enum.Font.SourceSansSemibold; TextLabel.TextSize = 14
-	TextLabel.TextStrokeTransparency = 0; TextLabel.TextYAlignment = Enum.TextYAlignment.Bottom
+	local billboard = Instance.new("BillboardGui")
+	local label = Instance.new("TextLabel")
+	billboard.Adornee = adornee; billboard.Parent = holder
+	billboard.Size = UDim2.new(0, 150, 0, 150)
+	billboard.StudsOffset = Vector3.new(0, isObject and (math.min(adornee.Size.Y / 2, 30) + 1.5) or 1.5, 0)
+	billboard.AlwaysOnTop = true
+	label.Parent = billboard; label.BackgroundTransparency = 1; label.Position = UDim2.new(0, -25, 0, -50)
+	label.Size = UDim2.new(0, 200, 0, 100); label.Font = Enum.Font.SourceSansSemibold; label.TextSize = 14
+	label.TextStrokeTransparency = 0; label.TextYAlignment = Enum.TextYAlignment.Bottom
 
-	shared.activeEspStorage[obj] = {folder = ESPholder, label = TextLabel, highlight = characterHighlight, boxes = adornments, characterLink = char, isPlayerType = isPlayer}
+	shared.activeEspStorage[obj] = {
+		folder = holder, label = label, billboard = billboard, highlight = highlight, boxes = adornments,
+		characterLink = owner, adornee = adornee, kind = kind, isPlayerType = isPlayer
+	}
 end
 
-local lastNpcScan = 0 -- FIX: throttle the expensive workspace scan
-
 function shared.updateEspSectors()
-	if not shared.espMasterEnabled then shared.clearTargetEsp() return end
-
-	if shared.targetMode == "Players" or shared.targetMode == "All" then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= localPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") and p.Character:FindFirstChildOfClass("Humanoid") then
-				if not shared.activeEspStorage[p] or shared.activeEspStorage[p].characterLink ~= p.Character then shared.makeEsp(p, true) end
-			end
-		end
-	end
-	if (shared.targetMode == "NPCs" or shared.targetMode == "All") and tick() - lastNpcScan > 1 then
-		lastNpcScan = tick()
-		for _, d in ipairs(workspace:GetDescendants()) do
-			if d:IsA("Model") and d:FindFirstChild("HumanoidRootPart") and d:FindFirstChildOfClass("Humanoid") and d ~= localPlayer.Character and not Players:GetPlayerFromCharacter(d) then
-				if not shared.activeEspStorage[d] or shared.activeEspStorage[d].characterLink ~= d then shared.makeEsp(d, false) end
-			end
-		end
+	if not shared.espMasterEnabled then
+		if next(shared.activeEspStorage) then shared.clearTargetEsp() end
+		return
 	end
 
+	local storage = shared.activeEspStorage
 	local localRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
-	local currentRainbowColor = Color3.fromHSV((tick() * shared.RAINBOW_SPEED) % 1, 0.95, 1)
+	local maxDist = shared.ESP_MAX_DISTANCE
+	local function inRange(part) return localRoot ~= nil and part ~= nil and (localRoot.Position - part.Position).Magnitude <= maxDist end
+
+	-- create ESP for new, living, in-range entities
+	if modePlayers() then
+		for _, p in ipairs(Players:GetPlayers()) do
+			local c = p.Character
+			if p ~= localPlayer and c and isAliveChar(c) and inRange(c:FindFirstChild("HumanoidRootPart")) then
+				if not storage[p] or storage[p].characterLink ~= c then shared.makeEsp(p, "player") end
+			end
+		end
+	end
+	if modeNpcs() then
+		for _, d in ipairs(shared.getNpcList()) do
+			if d.Parent and isAliveChar(d) and inRange(d:FindFirstChild("HumanoidRootPart")) then
+				if not storage[d] or storage[d].characterLink ~= d then shared.makeEsp(d, "npc") end
+			end
+		end
+	end
+	if modeObjects() then
+		for _, d in ipairs(shared.getObjectList()) do
+			if d.Parent and not storage[d] and inRange(shared.getObjectPart(d)) then
+				local hp = shared.readObjectHealth(d)
+				if hp and hp > 0 then shared.makeEsp(d, "object") end
+			end
+		end
+	end
+
+	local rainbow = Color3.fromHSV((tick() * shared.RAINBOW_SPEED) % 1, 0.95, 1)
 	local alpha = shared.ESP_TRANSPARENCY
 
-	for obj, data in pairs(shared.activeEspStorage) do
-		local char = data.characterLink; local folder = data.folder; local targetModeMismatch = false
-		if shared.targetMode == "Players" and not data.isPlayerType then targetModeMismatch = true end
-		if shared.targetMode == "NPCs" and data.isPlayerType then targetModeMismatch = true end
-		if not char.Parent or not folder.Parent or targetModeMismatch then
+	for obj, data in pairs(storage) do
+		local target, folder, kind = data.characterLink, data.folder, data.kind
+		local mismatch = (kind == "player" and not modePlayers()) or (kind == "npc" and not modeNpcs()) or (kind == "object" and not modeObjects())
+		if not target.Parent or not folder.Parent or mismatch then
 			if folder then folder:Destroy() end
-			shared.activeEspStorage[obj] = nil
+			storage[obj] = nil
 			continue
 		end
 
-		local hum = char:FindFirstChildOfClass("Humanoid"); local root = char:FindFirstChild("HumanoidRootPart")
-		if hum and root and localRoot and hum.Health > 0 then
-			local distance = math.floor((localRoot.Position - root.Position).Magnitude)
-			local resolvedName = data.isPlayerType and tostring(obj.Name) or tostring(char.Name)
-			data.label.Text = string.format("[%s]\nName: %s | HP: %.1f | Studs: %d", getEquippedWeapon(char), resolvedName, hum.Health, distance)
+		local hp, maxHp, refPart
+		if kind == "object" then
+			hp, maxHp = shared.readObjectHealth(target)
+			refPart = data.adornee
+		else
+			local hum = target:FindFirstChildOfClass("Humanoid")
+			hp, maxHp = hum and hum.Health, hum and hum.MaxHealth
+			refPart = target:FindFirstChild("HumanoidRootPart")
+		end
 
-			local assignedColor = Color3.fromRGB(255, 60, 60)
-			if data.isPlayerType then
-				if isTeammate(char) then
-					assignedColor = currentRainbowColor
-				elseif shared.isFriend(obj) then
-					assignedColor = Color3.fromRGB(60, 255, 60)
-				elseif shared.wallEspEnabled and shared.isWallBetween(root) then
-					assignedColor = Color3.fromRGB(0, 120, 255)
+		if localRoot and refPart and refPart.Parent and hp and hp > 0 then
+			local distance = (localRoot.Position - refPart.Position).Magnitude
+			local visible = distance <= maxDist
+			if data.visible ~= visible then -- hide (don't destroy) while out of range
+				data.visible = visible
+				if data.highlight then data.highlight.Enabled = visible end
+				data.billboard.Enabled = visible
+				for _, b in ipairs(data.boxes) do b.Visible = visible end
+			end
+
+			if visible then
+				local hpText = maxHp and string.format("%.0f/%.0f", hp, maxHp) or string.format("%.0f", hp)
+				local nameText = kind == "player" and tostring(obj.Name) or tostring(target.Name)
+				local header = kind == "object" and "OBJECT" or getEquippedWeapon(target)
+				data.label.Text = string.format("[%s]\nName: %s | HP: %s | Studs: %d", header, nameText, hpText, math.floor(distance))
+
+				local walled = shared.wallEspEnabled and shared.isWallBetween(refPart)
+				local color
+				if kind == "player" then
+					if isTeammate(target) then color = rainbow
+					elseif shared.isFriend(obj) then color = Color3.fromRGB(60, 255, 60)
+					elseif walled then color = Color3.fromRGB(0, 120, 255)
+					else color = Color3.fromRGB(255, 60, 60) end
+				elseif kind == "npc" then
+					color = walled and Color3.fromRGB(160, 110, 20) or Color3.fromRGB(235, 180, 40)
+				else
+					color = walled and Color3.fromRGB(110, 70, 170) or Color3.fromRGB(190, 130, 255)
 				end
-			else
-				assignedColor = Color3.fromRGB(235, 180, 40)
-				if shared.wallEspEnabled and shared.isWallBetween(root) then assignedColor = Color3.fromRGB(160, 110, 20) end
-			end
 
-			if data.highlight then
-				data.highlight.OutlineColor = assignedColor; data.highlight.FillColor = assignedColor
-				data.highlight.FillTransparency = 0.5 + 0.5 * alpha
-				data.highlight.OutlineTransparency = alpha
-			end
-			data.label.TextColor3 = assignedColor
-			data.label.TextTransparency = alpha
-			data.label.TextStrokeTransparency = alpha
-			for _, boxHandle in ipairs(data.boxes) do
-				if boxHandle and boxHandle.Parent then
-					boxHandle.Color3 = assignedColor
-					boxHandle.Transparency = alpha
+				if data.lastColor ~= color or data.lastAlpha ~= alpha then
+					data.lastColor = color; data.lastAlpha = alpha
+					if data.highlight then
+						data.highlight.OutlineColor = color; data.highlight.FillColor = color
+						data.highlight.FillTransparency = 0.5 + 0.5 * alpha
+						data.highlight.OutlineTransparency = alpha
+					end
+					data.label.TextColor3 = color
+					data.label.TextTransparency = alpha
+					data.label.TextStrokeTransparency = alpha
+					for _, boxHandle in ipairs(data.boxes) do
+						if boxHandle and boxHandle.Parent then
+							boxHandle.Color3 = color
+							boxHandle.Transparency = alpha
+						end
+					end
 				end
 			end
 		else
 			if folder then folder:Destroy() end
-			shared.activeEspStorage[obj] = nil
+			storage[obj] = nil
 		end
 	end
 end
@@ -449,14 +614,14 @@ shared.hudStroke.ZIndex = 5; shared.hudStroke.Parent = hudBackground
 
 local extrasScrollPanel = Instance.new("ScrollingFrame")
 extrasScrollPanel.Name = "ExtrasPanel"
-extrasScrollPanel.Size = UDim2.new(0, 290, 0, 340)
+extrasScrollPanel.Size = UDim2.new(0, 290, 0, 480)
 extrasScrollPanel.Position = UDim2.new(0, 0, 0, 0)
 extrasScrollPanel.BackgroundColor3 = Color3.fromRGB(4, 4, 8)
 extrasScrollPanel.BackgroundTransparency = 0.25
 extrasScrollPanel.ZIndex = 1
 extrasScrollPanel.Visible = false
 extrasScrollPanel.ScrollBarThickness = 3
-extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 430) -- room for the new ESP slider
+extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 480)
 extrasScrollPanel.Parent = mainFrame
 table.insert(shared.themeBackgrounds, extrasScrollPanel)
 local extrasCorner = Instance.new("UICorner"); extrasCorner.CornerRadius = UDim.new(0, 8); extrasCorner.Parent = extrasScrollPanel
@@ -566,6 +731,9 @@ local _, friendCheckBtn, friendCheckEmu = shared.createAbsolutePositionedButton(
 local _, hitboxToggleBtn, hitboxToggleEmu = shared.createAbsolutePositionedButton("HitboxToggle", "EXPAND HITBOX: OFF", 177, true, extrasScrollPanel, "hitboxExpanded", "EXPAND HITBOX")
 local _, modifierBtn, modifierEmu = shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 196, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")
 local _, modalityBtn, modalityEmu = shared.createAbsolutePositionedButton("ModalityToggle", "SNAP DIR: BOTH ACTIVE", 215, true, extrasScrollPanel, nil)
+modeBtn.Text = "MODE: " .. shared.targetMode:upper()
+modalityBtn.Text = "SNAP DIR: " .. shared.lockModalityMode
+switchBtn.Text = "AIM MOD: " .. shared.targetPartName:upper()
 
 local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffset)
 	local container = Instance.new("Frame"); container.Name = name; container.Size = UDim2.new(0.92, 0, 0, 22)
@@ -595,16 +763,17 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 		elseif name == "HitboxSlider" then shared.hitboxSizeValue = val; label.Text = "HITBOX SCALE: " .. string.format("%.1f", val)
 		elseif name == "SpeedSlider" then shared.walkSpeedValue = math.floor(val); label.Text = "WALK SPEED: " .. shared.walkSpeedValue
 		elseif name == "JumpSlider" then shared.jumpPowerValue = math.floor(val); label.Text = "JUMP POWER: " .. shared.jumpPowerValue
-		elseif name == "EspAlphaSlider" then shared.ESP_TRANSPARENCY = val; label.Text = "ESP TRANSPARENCY: " .. string.format("%.2f", val) end
+		elseif name == "EspAlphaSlider" then shared.ESP_TRANSPARENCY = val; label.Text = "ESP TRANSPARENCY: " .. string.format("%.2f", val)
+		elseif name == "EspDistSlider" then shared.ESP_MAX_DISTANCE = math.floor(val); label.Text = "ESP MAX DISTANCE: " .. shared.ESP_MAX_DISTANCE .. " studs" end
 	end
 	container.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then active = true; update(i.Position) end
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then active = true; extrasScrollPanel.ScrollingEnabled = false; update(i.Position) end
 	end)
 	UserInputService.InputChanged:Connect(function(i)
 		if active and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then update(i.Position) end
 	end)
 	UserInputService.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then active = false end
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then active = false; extrasScrollPanel.ScrollingEnabled = true end
 	end)
 end
 
@@ -615,6 +784,9 @@ buildSliderAbsoluteFramework("HitboxSlider", "HITBOX SCALE", shared.MIN_HITBOX_L
 buildSliderAbsoluteFramework("SpeedSlider", "WALK SPEED", 16, shared.MAX_WALKSPEED_LIMIT, shared.walkSpeedValue, 344)
 buildSliderAbsoluteFramework("JumpSlider", "JUMP POWER", 50, shared.MAX_JUMPPOWER_LIMIT, shared.jumpPowerValue, 370)
 buildSliderAbsoluteFramework("EspAlphaSlider", "ESP TRANSPARENCY", 0, 1, shared.ESP_TRANSPARENCY, 396)
+buildSliderAbsoluteFramework("EspDistSlider", "ESP MAX DISTANCE", 50, 10000, shared.ESP_MAX_DISTANCE, 422)
+local _, unloadBtn, unloadEmu = shared.createAbsolutePositionedButton("UnloadScript", "UNLOAD SCRIPT", 450, false, extrasScrollPanel, nil)
+unloadBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
 
 -- Crosshair
 local centerCrosshairContainer = Instance.new("Frame"); centerCrosshairContainer.Name = "CenterCrosshairContainer"
@@ -684,7 +856,8 @@ RunService.PreSimulation:Connect(function()
 		humanoid.JumpPower = shared.jumpPowerValue
 		pcall(function() humanoid.JumpHeight = (shared.jumpPowerValue * shared.jumpPowerValue) / (2 * workspace.Gravity) end)
 	end
-	if shared.hitboxExpanded then
+	if shared.hitboxExpanded and tick() - lastHitboxRefresh > 0.25 then
+		lastHitboxRefresh = tick()
 		shared.refreshHitboxState()
 	end
 end)
@@ -705,7 +878,8 @@ RunService.RenderStepped:Connect(function()
 	end
 	for _, outlineStroke in ipairs(shared.allStrokes) do pcall(function() outlineStroke.Color = dynamicColor end) end
 	for _, textObj in ipairs(textSyncList) do pcall(function() if textObj and textObj.Parent then textObj.TextColor3 = dynamicColor end end) end
-	shared.updateEspSectors()
+	local espOk, espErr = pcall(shared.updateEspSectors)
+	if not espOk and not shared.__espErrShown then shared.__espErrShown = true; warn("[Camlock ESP] " .. tostring(espErr)) end
 	for _, segment in ipairs(shared.crosshairLines) do pcall(function() segment.BackgroundColor3 = dynamicColor end) end
 end)
 
@@ -724,6 +898,8 @@ shared.lockConnection = RunService.RenderStepped:Connect(function()
 	local char = shared.target and shared.target.Parent
 	local isAlive = char and char:FindFirstChildOfClass("Humanoid") and char:FindFirstChildOfClass("Humanoid").Health > 0
 	if shared.locked and isAlive and not (shared.wallCheckEnabled and shared.isWallBetween(shared.target)) and not isTeammate(char) then
+		local resolved = shared.resolveTargetPart(char)
+		if resolved and resolved ~= shared.target then shared.target = resolved end
 		local pos = shared.target.Position
 		if shared.PREDICTION_VALUE > 0.01 and char:FindFirstChild("HumanoidRootPart") then
 			pos = pos + (char.HumanoidRootPart.Velocity * ((camera.CFrame.Position - pos).Magnitude / 1000) * shared.PREDICTION_VALUE)
@@ -785,7 +961,8 @@ local function bindAction(btn, emu, fn)
 end
 
 bindAction(modeBtn, modeEmu, function()
-	shared.targetMode = (shared.targetMode == "Players" and "NPCs") or (shared.targetMode == "NPCs" and "All") or "Players"
+	local modeIndex = table.find(shared.targetModeList, shared.targetMode) or 0
+	shared.targetMode = shared.targetModeList[(modeIndex % #shared.targetModeList) + 1]
 	modeBtn.Text = "MODE: " .. shared.targetMode:upper()
 	shared.clearTargetEsp()
 	if shared.hitboxExpanded then shared.refreshHitboxState() end
@@ -820,9 +997,33 @@ end)
 
 -- FIX: keybinds now actually fire their button
 UserInputService.InputBegan:Connect(function(input, processed)
+	if GEN ~= shared.__camlockGen then return end
 	if processed or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	if input.KeyCode == Enum.KeyCode.RightShift then mainFrame.Visible = not mainFrame.Visible return end
 	for name, code in pairs(customKeybindRegistry) do
 		if input.KeyCode == code and shared.keybindSignals[name] then shared.keybindSignals[name]:Fire() end
+	end
+end)
+
+function shared.unload()
+	saveConfig()
+	shared.__camlockGen = (shared.__camlockGen or 0) + 1 -- turns every loop/handler of this run into a no-op
+	shared.locked = false; shared.target = nil; shared.hitboxExpanded = false
+	shared.revertAllHitboxes()
+	shared.clearTargetEsp()
+	if shared.modifiersActive then
+		local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = 16; hum.JumpPower = 50; pcall(function() hum.JumpHeight = 7.2 end) end
+	end
+	shared.modifiersActive = false
+	screenGui:Destroy()
+end
+bindAction(unloadBtn, unloadEmu, function() shared.unload() end)
+
+task.spawn(function()
+	while task.wait(10) do
+		if GEN ~= shared.__camlockGen then break end
+		saveConfig()
 	end
 end)
 
@@ -833,4 +1034,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock loaded (ESP transparency slider + fixes).")
+print("[Master Core] Camlock v2 loaded. RightShift = hide/show menu.")
