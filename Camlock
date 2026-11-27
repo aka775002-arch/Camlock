@@ -9,6 +9,9 @@ local CoreGui = game:GetService("CoreGui")
 
 local localPlayer = Players.LocalPlayer
 local camera = workspace.CurrentCamera
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	if workspace.CurrentCamera then camera = workspace.CurrentCamera end
+end)
 
 for _, item in pairs(CoreGui:GetChildren()) do
 	if item.Name == "QuantumCamlockGui" or item.Name == "CenterCrosshairContainer" or string.sub(item.Name, -4) == "_ESP" then
@@ -18,6 +21,7 @@ end
 
 -- FIX: re-executing no longer stacks duplicate loops
 if shared.lockConnection then pcall(function() shared.lockConnection:Disconnect() end) end
+pcall(function() RunService:UnbindFromRenderStep("QuantumCamlockLock") end)
 shared.__camlockGen = (shared.__camlockGen or 0) + 1
 local GEN = shared.__camlockGen
 
@@ -711,7 +715,7 @@ shared.dragHandleButton = Instance.new("TextButton")
 shared.dragHandleButton.Size = UDim2.new(0.93, 0, 0, 20)
 shared.dragHandleButton.Position = UDim2.new(0.035, 0, 0, 78)
 shared.dragHandleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 32)
-shared.dragHandleButton.Text = ":: HOLD TO DRAG  |  v3.1 ::"
+shared.dragHandleButton.Text = ":: HOLD TO DRAG  |  v3.2 ::"
 shared.dragHandleButton.TextColor3 = Color3.fromRGB(150, 150, 170)
 shared.dragHandleButton.TextSize = 9
 shared.dragHandleButton.Font = Enum.Font.GothamBold
@@ -895,8 +899,9 @@ RunService.PreSimulation:Connect(function()
 	end
 end)
 
-shared.lockConnection = RunService.RenderStepped:Connect(function()
+RunService:BindToRenderStep("QuantumCamlockLock", Enum.RenderPriority.Camera.Value + 1, function()
 	if GEN ~= shared.__camlockGen then return end
+	if workspace.CurrentCamera then camera = workspace.CurrentCamera end
 	local char = shared.target and shared.target.Parent
 	local isAlive = char and char:FindFirstChildOfClass("Humanoid") and char:FindFirstChildOfClass("Humanoid").Health > 0
 	if shared.locked and isAlive and not (shared.wallCheckEnabled and shared.isWallBetween(shared.target)) and not isTeammate(char) then
@@ -1024,6 +1029,7 @@ function shared.unload()
 		if hum then hum.WalkSpeed = 16; hum.JumpPower = 50; pcall(function() hum.JumpHeight = 7.2 end) end
 	end
 	shared.modifiersActive = false
+	pcall(function() RunService:UnbindFromRenderStep("QuantumCamlockLock") end)
 	screenGui:Destroy()
 end
 bindAction(unloadBtn, unloadEmu, function() shared.unload() end)
@@ -1042,4 +1048,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v3.1 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v3.2 loaded. RightShift = hide/show menu.")
