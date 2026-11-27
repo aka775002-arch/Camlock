@@ -268,14 +268,16 @@ function shared.revertAllHitboxes()
 end
 
 local function isTeammate(char)
-	if not shared.teamCheckEnabled then return false end
+	if not shared.teamCheckEnabled or not char then return false end
 	local pObj = Players:GetPlayerFromCharacter(char)
-	if pObj and localPlayer.Team and pObj.Team and localPlayer.Team == pObj.Team then
-		return true
-	end
-	if pObj and pObj ~= localPlayer and tostring(pObj.Team) == tostring(localPlayer.Team) and localPlayer.Team ~= nil then
-		return true
-	end
+	if not pObj or pObj == localPlayer then return false end
+	-- 1) Roblox Teams service
+	if localPlayer.Team ~= nil and pObj.Team == localPlayer.Team then return true end
+	-- 2) games that only use TeamColor (no Team objects)
+	if not localPlayer.Neutral and not pObj.Neutral and localPlayer.TeamColor == pObj.TeamColor then return true end
+	-- 3) games that store the team as a player attribute
+	local mine = localPlayer:GetAttribute("Team")
+	if mine ~= nil and mine == pObj:GetAttribute("Team") then return true end
 	return false
 end
 
@@ -709,7 +711,7 @@ shared.dragHandleButton = Instance.new("TextButton")
 shared.dragHandleButton.Size = UDim2.new(0.93, 0, 0, 20)
 shared.dragHandleButton.Position = UDim2.new(0.035, 0, 0, 78)
 shared.dragHandleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 32)
-shared.dragHandleButton.Text = ":: HOLD TO DRAG  |  v3 ::"
+shared.dragHandleButton.Text = ":: HOLD TO DRAG  |  v3.1 ::"
 shared.dragHandleButton.TextColor3 = Color3.fromRGB(150, 150, 170)
 shared.dragHandleButton.TextSize = 9
 shared.dragHandleButton.Font = Enum.Font.GothamBold
@@ -1040,4 +1042,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v3 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v3.1 loaded. RightShift = hide/show menu.")
