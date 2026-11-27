@@ -97,6 +97,8 @@ shared.wallCheckParams.IgnoreWater = true
 shared.allStrokes = {}; shared.crosshairLines = {}
 shared.activeEspStorage = {}; shared.themeBackgrounds = {}
 shared.keybindSignals = {}
+shared.sliderSetters = {}
+shared.keybindBoxes = {}
 local textSyncList = {}
 local colorManagedButtons = {}
 local customKeybindRegistry = {}
@@ -106,13 +108,19 @@ local HttpService = game:GetService("HttpService")
 local CONFIG_FILE = "QuantumCamlockConfig.json"
 local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitboxSizeValue", "ESP_TRANSPARENCY", "ESP_MAX_DISTANCE",
 	"crosshairEnabled", "fovEnabled", "espMasterEnabled", "wallEspEnabled", "wallCheckEnabled", "teamCheckEnabled",
-	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex"}
+	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex",
+	"hitboxExpanded", "autolockEnabled", "modifiersActive", "walkSpeedValue", "jumpPowerValue"}
+local pendingKeybinds, lastSavedConfig = nil, nil
 
 local function saveConfig()
 	if not writefile then return end
-	local data = {}
+	local data, keys = {}, {}
 	for _, k in ipairs(SAVED_KEYS) do data[k] = shared[k] end
-	pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(data)) end)
+	for btnName, code in pairs(customKeybindRegistry) do keys[btnName] = code.Name end
+	data.__keybinds = keys
+	local ok, encoded = pcall(function() return HttpService:JSONEncode(data) end)
+	if not ok or encoded == lastSavedConfig then return end -- nothing changed
+	if pcall(function() writefile(CONFIG_FILE, encoded) end) then lastSavedConfig = encoded end
 end
 
 local function loadConfig()
@@ -128,11 +136,14 @@ local function loadConfig()
 	shared.hitboxSizeValue = math.clamp(shared.hitboxSizeValue, shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT)
 	shared.ESP_TRANSPARENCY = math.clamp(shared.ESP_TRANSPARENCY, 0, 1)
 	shared.ESP_MAX_DISTANCE = math.clamp(shared.ESP_MAX_DISTANCE, 50, 10000)
+	shared.walkSpeedValue = math.clamp(shared.walkSpeedValue, 16, shared.MAX_WALKSPEED_LIMIT)
+	shared.jumpPowerValue = math.clamp(shared.jumpPowerValue, 50, shared.MAX_JUMPPOWER_LIMIT)
 	if not table.find(shared.targetModeList, shared.targetMode) then shared.targetMode = "Players" end
 	shared.lockModalityIndex = math.clamp(math.floor(shared.lockModalityIndex), 1, #shared.lockModalityList)
 	shared.targetPartIndex = math.clamp(math.floor(shared.targetPartIndex), 1, #shared.targetPartList)
 	shared.lockModalityMode = shared.lockModalityList[shared.lockModalityIndex]
 	shared.targetPartName = shared.targetPartList[shared.targetPartIndex]
+	if type(data.__keybinds) == "table" then pendingKeybinds = data.__keybinds end
 end
 loadConfig()
 
@@ -439,6 +450,20 @@ local function isAliveChar(char)
 	return h ~= nil and h.Health > 0
 end
 
+-- not every character has a HumanoidRootPart (custom rigs), so fall back to other parts
+local function getCharRoot(char)
+	return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Torso") or char:FindFirstChild("Head")
+end
+
+-- stable unique ids for ESP folder names (Instance:GetDebugId is restricted on some executors)
+local espIdCounter = 0
+local espIds = setmetatable({}, {__mode = "k"})
+local function espIdFor(obj)
+	if not espIds[obj] then espIdCounter += 1; espIds[obj] = espIdCounter end
+	return espIds[obj]
+end
+
 -- kind: "player", "npc" or "object"
 function shared.makeEsp(obj, kind)
 	if not obj or obj == localPlayer then return end
@@ -446,10 +471,10 @@ function shared.makeEsp(obj, kind)
 	local owner = isPlayer and obj.Character or obj
 	if not owner or owner == localPlayer.Character then return end
 
-	local adornee = isObject and shared.getObjectPart(owner) or owner:FindFirstChild("Head")
+	local adornee = isObject and shared.getObjectPart(owner) or (owner:FindFirstChild("Head") or getCharRoot(owner))
 	if not adornee then return end
 
-	local identifier = (isPlayer and obj.Name or obj.Name .. "_" .. tostring(obj:GetDebugId())) .. "_ESP"
+	local identifier = (isPlayer and obj.Name or obj.Name .. "_" .. espIdFor(obj)) .. "_ESP"
 	local existing = CoreGui:FindFirstChild(identifier)
 	if existing then existing:Destroy() end
 
@@ -487,6 +512,71 @@ function shared.makeEsp(obj, kind)
 	}
 end
 
+-- updates one ESP entry; returns false when it should be removed
+local function updateEspEntry(obj, data, origin, maxDist, rainbow, alpha)
+	local target, kind = data.characterLink, data.kind
+	if not target.Parent or not data.folder.Parent then return false end
+	if (kind == "player" and not modePlayers()) or (kind == "npc" and not modeNpcs()) or (kind == "object" and not modeObjects()) then return false end
+
+	local hp, maxHp, refPart
+	if kind == "object" then
+		hp, maxHp = shared.readObjectHealth(target)
+		refPart = data.adornee
+	else
+		local hum = target:FindFirstChildOfClass("Humanoid")
+		hp, maxHp = hum and hum.Health, hum and hum.MaxHealth
+		refPart = getCharRoot(target)
+	end
+	if not (refPart and refPart.Parent and hp and hp > 0) then return false end
+
+	local distance = (origin - refPart.Position).Magnitude
+	local visible = distance <= maxDist
+	if data.visible ~= visible then -- hide (don't destroy) while out of range
+		data.visible = visible
+		if data.highlight then data.highlight.Enabled = visible end
+		data.billboard.Enabled = visible
+		for _, b in ipairs(data.boxes) do b.Visible = visible end
+	end
+	if not visible then return true end
+
+	local hpText = maxHp and string.format("%.0f/%.0f", hp, maxHp) or string.format("%.0f", hp)
+	local nameText = kind == "player" and tostring(obj.Name) or tostring(target.Name)
+	local header = kind == "object" and "OBJECT" or getEquippedWeapon(target)
+	data.label.Text = string.format("[%s]\nName: %s | HP: %s | Studs: %d", header, nameText, hpText, math.floor(distance))
+
+	local walled = shared.wallEspEnabled and shared.isWallBetween(refPart)
+	local color
+	if kind == "player" then
+		if isTeammate(target) then color = rainbow
+		elseif shared.isFriend(obj) then color = Color3.fromRGB(60, 255, 60)
+		elseif walled then color = Color3.fromRGB(0, 120, 255)
+		else color = Color3.fromRGB(255, 60, 60) end
+	elseif kind == "npc" then
+		color = walled and Color3.fromRGB(160, 110, 20) or Color3.fromRGB(235, 180, 40)
+	else
+		color = walled and Color3.fromRGB(110, 70, 170) or Color3.fromRGB(190, 130, 255)
+	end
+
+	if data.lastColor ~= color or data.lastAlpha ~= alpha then
+		data.lastColor = color; data.lastAlpha = alpha
+		if data.highlight then
+			data.highlight.OutlineColor = color; data.highlight.FillColor = color
+			data.highlight.FillTransparency = 0.5 + 0.5 * alpha
+			data.highlight.OutlineTransparency = alpha
+		end
+		data.label.TextColor3 = color
+		data.label.TextTransparency = alpha
+		data.label.TextStrokeTransparency = alpha
+		for _, boxHandle in ipairs(data.boxes) do
+			if boxHandle and boxHandle.Parent then
+				boxHandle.Color3 = color
+				boxHandle.Transparency = alpha
+			end
+		end
+	end
+	return true
+end
+
 function shared.updateEspSectors()
 	if not shared.espMasterEnabled then
 		if next(shared.activeEspStorage) then shared.clearTargetEsp() end
@@ -495,21 +585,23 @@ function shared.updateEspSectors()
 
 	local storage = shared.activeEspStorage
 	local localRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+	-- fall back to the camera so ESP keeps working while you are dead / respawning
+	local origin = localRoot and localRoot.Position or camera.CFrame.Position
 	local maxDist = shared.ESP_MAX_DISTANCE
-	local function inRange(part) return localRoot ~= nil and part ~= nil and (localRoot.Position - part.Position).Magnitude <= maxDist end
+	local function inRange(part) return part ~= nil and (origin - part.Position).Magnitude <= maxDist end
 
 	-- create ESP for new, living, in-range entities
 	if modePlayers() then
 		for _, p in ipairs(Players:GetPlayers()) do
 			local c = p.Character
-			if p ~= localPlayer and c and isAliveChar(c) and inRange(c:FindFirstChild("HumanoidRootPart")) then
+			if p ~= localPlayer and c and isAliveChar(c) and inRange(getCharRoot(c)) then
 				if not storage[p] or storage[p].characterLink ~= c then shared.makeEsp(p, "player") end
 			end
 		end
 	end
 	if modeNpcs() then
 		for _, d in ipairs(shared.getNpcList()) do
-			if d.Parent and isAliveChar(d) and inRange(d:FindFirstChild("HumanoidRootPart")) then
+			if d.Parent and isAliveChar(d) and inRange(getCharRoot(d)) then
 				if not storage[d] or storage[d].characterLink ~= d then shared.makeEsp(d, "npc") end
 			end
 		end
@@ -526,75 +618,13 @@ function shared.updateEspSectors()
 	local rainbow = Color3.fromHSV((tick() * shared.RAINBOW_SPEED) % 1, 0.95, 1)
 	local alpha = shared.ESP_TRANSPARENCY
 
+	-- each entry is updated in its own pcall so one bad entity can never stop the rest
 	for obj, data in pairs(storage) do
-		local target, folder, kind = data.characterLink, data.folder, data.kind
-		local mismatch = (kind == "player" and not modePlayers()) or (kind == "npc" and not modeNpcs()) or (kind == "object" and not modeObjects())
-		if not target.Parent or not folder.Parent or mismatch then
-			if folder then folder:Destroy() end
+		local ok, keep = pcall(updateEspEntry, obj, data, origin, maxDist, rainbow, alpha)
+		if not ok or not keep then
+			if data.folder then data.folder:Destroy() end
 			storage[obj] = nil
-			continue
-		end
-
-		local hp, maxHp, refPart
-		if kind == "object" then
-			hp, maxHp = shared.readObjectHealth(target)
-			refPart = data.adornee
-		else
-			local hum = target:FindFirstChildOfClass("Humanoid")
-			hp, maxHp = hum and hum.Health, hum and hum.MaxHealth
-			refPart = target:FindFirstChild("HumanoidRootPart")
-		end
-
-		if localRoot and refPart and refPart.Parent and hp and hp > 0 then
-			local distance = (localRoot.Position - refPart.Position).Magnitude
-			local visible = distance <= maxDist
-			if data.visible ~= visible then -- hide (don't destroy) while out of range
-				data.visible = visible
-				if data.highlight then data.highlight.Enabled = visible end
-				data.billboard.Enabled = visible
-				for _, b in ipairs(data.boxes) do b.Visible = visible end
-			end
-
-			if visible then
-				local hpText = maxHp and string.format("%.0f/%.0f", hp, maxHp) or string.format("%.0f", hp)
-				local nameText = kind == "player" and tostring(obj.Name) or tostring(target.Name)
-				local header = kind == "object" and "OBJECT" or getEquippedWeapon(target)
-				data.label.Text = string.format("[%s]\nName: %s | HP: %s | Studs: %d", header, nameText, hpText, math.floor(distance))
-
-				local walled = shared.wallEspEnabled and shared.isWallBetween(refPart)
-				local color
-				if kind == "player" then
-					if isTeammate(target) then color = rainbow
-					elseif shared.isFriend(obj) then color = Color3.fromRGB(60, 255, 60)
-					elseif walled then color = Color3.fromRGB(0, 120, 255)
-					else color = Color3.fromRGB(255, 60, 60) end
-				elseif kind == "npc" then
-					color = walled and Color3.fromRGB(160, 110, 20) or Color3.fromRGB(235, 180, 40)
-				else
-					color = walled and Color3.fromRGB(110, 70, 170) or Color3.fromRGB(190, 130, 255)
-				end
-
-				if data.lastColor ~= color or data.lastAlpha ~= alpha then
-					data.lastColor = color; data.lastAlpha = alpha
-					if data.highlight then
-						data.highlight.OutlineColor = color; data.highlight.FillColor = color
-						data.highlight.FillTransparency = 0.5 + 0.5 * alpha
-						data.highlight.OutlineTransparency = alpha
-					end
-					data.label.TextColor3 = color
-					data.label.TextTransparency = alpha
-					data.label.TextStrokeTransparency = alpha
-					for _, boxHandle in ipairs(data.boxes) do
-						if boxHandle and boxHandle.Parent then
-							boxHandle.Color3 = color
-							boxHandle.Transparency = alpha
-						end
-					end
-				end
-			end
-		else
-			if folder then folder:Destroy() end
-			storage[obj] = nil
+			if not ok and not shared.__espErrShown then shared.__espErrShown = true; warn("[Camlock ESP] " .. tostring(keep)) end
 		end
 	end
 end
@@ -602,37 +632,120 @@ end
 -- ============================================================================
 -- PART 5: DUAL-PANEL MASTER FRAMES
 -- ============================================================================
+local THEME = {
+	panelTop = Color3.fromRGB(18, 18, 30), panelBottom = Color3.fromRGB(6, 6, 11),
+	button = Color3.fromRGB(22, 22, 36), buttonOn = Color3.fromRGB(14, 46, 36), buttonOff = Color3.fromRGB(46, 18, 24),
+	stroke = Color3.fromRGB(50, 50, 74), on = Color3.fromRGB(0, 255, 150), off = Color3.fromRGB(255, 70, 80),
+}
+shared.accentFills = {}
+
+local function addGradient(inst)
+	local g = Instance.new("UIGradient")
+	g.Rotation = 90; g.Color = ColorSequence.new(THEME.panelTop, THEME.panelBottom); g.Parent = inst
+end
+
+local function rainbowSequence()
+	local keypoints = {}
+	for i = 0, 6 do table.insert(keypoints, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i / 6, 0.85, 1))) end
+	return ColorSequence.new(keypoints)
+end
+
+-- animated rainbow that flows around a panel border (rotated every frame in the main loop)
+shared.flowGradients = {}
+local function addFlowingBorder(stroke)
+	stroke.Color = Color3.new(1, 1, 1)
+	local g = Instance.new("UIGradient")
+	g.Color = rainbowSequence(); g.Parent = stroke
+	table.insert(shared.flowGradients, g)
+end
+
+-- press feedback for every button (hover highlight only when a mouse is in use)
+local function decorateButton(btn)
+	local scale = Instance.new("UIScale"); scale.Parent = btn
+	local info = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local baseTransparency = btn.BackgroundTransparency
+	btn.InputBegan:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+			TweenService:Create(scale, info, {Scale = 0.95}):Play()
+		elseif t == Enum.UserInputType.MouseMovement then
+			TweenService:Create(btn, info, {BackgroundTransparency = math.max(baseTransparency - 0.1, 0)}):Play()
+		end
+	end)
+	btn.InputEnded:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+			TweenService:Create(scale, info, {Scale = 1}):Play()
+		elseif t == Enum.UserInputType.MouseMovement then
+			TweenService:Create(btn, info, {BackgroundTransparency = baseTransparency}):Play()
+		end
+	end)
+end
+
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainAnchor"
-mainFrame.Size = UDim2.new(0, 225, 0, 110)
-mainFrame.Position = UDim2.new(0.85, -112, 0.45, -55)
+mainFrame.Size = UDim2.new(0, 225, 0, 136)
+mainFrame.Position = UDim2.new(0.85, -112, 0.45, -68)
 mainFrame.BackgroundTransparency = 1
 mainFrame.ZIndex = 5
 mainFrame.Parent = screenGui
 
 local hudBackground = Instance.new("Frame")
-hudBackground.Name = "HUDBackdrop"; hudBackground.Size = UDim2.new(1, 0, 1, 0); hudBackground.BackgroundColor3 = Color3.fromRGB(4, 4, 8)
-hudBackground.BackgroundTransparency = 0.25; hudBackground.ZIndex = 5; hudBackground.Parent = mainFrame
+hudBackground.Name = "HUDBackdrop"; hudBackground.Size = UDim2.new(1, 0, 1, 0); hudBackground.BackgroundColor3 = Color3.new(1, 1, 1)
+hudBackground.BackgroundTransparency = 0.1; hudBackground.ZIndex = 5; hudBackground.Parent = mainFrame
 table.insert(shared.themeBackgrounds, hudBackground)
-local frameCorner = Instance.new("UICorner"); frameCorner.CornerRadius = UDim.new(0, 8); frameCorner.Parent = hudBackground
-shared.hudStroke = Instance.new("UIStroke"); shared.hudStroke.Thickness = 2.0; shared.hudStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+local frameCorner = Instance.new("UICorner"); frameCorner.CornerRadius = UDim.new(0, 10); frameCorner.Parent = hudBackground; addGradient(hudBackground)
+shared.hudStroke = Instance.new("UIStroke"); shared.hudStroke.Thickness = 1.5; shared.hudStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 shared.hudStroke.ZIndex = 5; shared.hudStroke.Parent = hudBackground
+addFlowingBorder(shared.hudStroke)
+
+-- soft drop shadow under the HUD
+local hudShadow = Instance.new("Frame")
+hudShadow.Name = "HUDShadow"; hudShadow.Size = UDim2.new(1, 0, 1, 0); hudShadow.Position = UDim2.new(0, 0, 0, 5)
+hudShadow.BackgroundColor3 = Color3.new(0, 0, 0); hudShadow.BackgroundTransparency = 0.6; hudShadow.BorderSizePixel = 0
+hudShadow.ZIndex = 4; hudShadow.Parent = mainFrame
+Instance.new("UICorner", hudShadow).CornerRadius = UDim.new(0, 12)
+
+-- header: title, version and a lock-status dot
+local headerTitle = Instance.new("TextLabel")
+headerTitle.Name = "HeaderTitle"; headerTitle.Size = UDim2.new(1, -38, 0, 20); headerTitle.Position = UDim2.new(0, 28, 0, 8)
+headerTitle.BackgroundTransparency = 1; headerTitle.Font = Enum.Font.GothamBold; headerTitle.TextSize = 11; headerTitle.TextScaled = true
+headerTitle.TextXAlignment = Enum.TextXAlignment.Left; headerTitle.TextColor3 = Color3.new(1, 1, 1)
+headerTitle.Text = "UNIVERSAL CAMLOCK  |  v3.6"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
+local titleSizeLimit = Instance.new("UITextSizeConstraint"); titleSizeLimit.MaxTextSize = 11; titleSizeLimit.MinTextSize = 6; titleSizeLimit.Parent = headerTitle
+local titleGradient = Instance.new("UIGradient"); titleGradient.Color = rainbowSequence(); titleGradient.Parent = headerTitle
+table.insert(shared.flowGradients, titleGradient)
+
+shared.lockDot = Instance.new("Frame")
+shared.lockDot.Name = "LockDot"; shared.lockDot.Size = UDim2.new(0, 9, 0, 9); shared.lockDot.Position = UDim2.new(0, 12, 0, 14)
+shared.lockDot.BackgroundColor3 = Color3.fromRGB(80, 80, 110); shared.lockDot.BorderSizePixel = 0; shared.lockDot.ZIndex = 5; shared.lockDot.Parent = hudBackground
+Instance.new("UICorner", shared.lockDot).CornerRadius = UDim.new(1, 0)
+
+local headerLine = Instance.new("Frame")
+headerLine.Size = UDim2.new(0.92, 0, 0, 1); headerLine.Position = UDim2.new(0.04, 0, 0, 30)
+headerLine.BackgroundColor3 = THEME.stroke; headerLine.BorderSizePixel = 0; headerLine.ZIndex = 5; headerLine.Parent = hudBackground
+
+-- pop-in animation when the script loads
+local hudIntro = Instance.new("UIScale"); hudIntro.Scale = 0.85; hudIntro.Parent = mainFrame
+TweenService:Create(hudIntro, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
 
 local extrasScrollPanel = Instance.new("ScrollingFrame")
 extrasScrollPanel.Name = "ExtrasPanel"
-extrasScrollPanel.Size = UDim2.new(0, 290, 0, 480)
+extrasScrollPanel.Size = UDim2.new(0, 290, 0, 560)
 extrasScrollPanel.Position = UDim2.new(0, 0, 0, 0)
-extrasScrollPanel.BackgroundColor3 = Color3.fromRGB(4, 4, 8)
-extrasScrollPanel.BackgroundTransparency = 0.25
+extrasScrollPanel.BackgroundColor3 = Color3.new(1, 1, 1)
+extrasScrollPanel.BackgroundTransparency = 0.1
 extrasScrollPanel.ZIndex = 1
 extrasScrollPanel.Visible = false
-extrasScrollPanel.ScrollBarThickness = 3
-extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 480)
+extrasScrollPanel.ScrollBarThickness = 4
+extrasScrollPanel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 130)
+extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 644)
 extrasScrollPanel.Parent = mainFrame
 table.insert(shared.themeBackgrounds, extrasScrollPanel)
-local extrasCorner = Instance.new("UICorner"); extrasCorner.CornerRadius = UDim.new(0, 8); extrasCorner.Parent = extrasScrollPanel
-shared.subStroke = Instance.new("UIStroke"); shared.subStroke.Thickness = 2.0; shared.subStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+local extrasCorner = Instance.new("UICorner"); extrasCorner.CornerRadius = UDim.new(0, 10); extrasCorner.Parent = extrasScrollPanel; addGradient(extrasScrollPanel)
+shared.subStroke = Instance.new("UIStroke"); shared.subStroke.Thickness = 1.5; shared.subStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 shared.subStroke.ZIndex = 1; shared.subStroke.Parent = extrasScrollPanel
+addFlowingBorder(shared.subStroke)
 
 local closeExtrasWrap, closeExtrasBtn = Instance.new("Frame"), Instance.new("TextButton")
 closeExtrasWrap.Name = "CloseExtras_Container"; closeExtrasWrap.Size = UDim2.new(0, 32, 0, 32); closeExtrasWrap.Position = UDim2.new(0, -338, 0, 6)
@@ -642,47 +755,55 @@ closeExtrasBtn.TextColor3 = Color3.fromRGB(255, 120, 120); closeExtrasBtn.Text =
 closeExtrasBtn.TextSize = 10.5; closeExtrasBtn.AutoButtonColor = false; closeExtrasBtn.ZIndex = 3; closeExtrasBtn.Parent = closeExtrasWrap
 Instance.new("UICorner", closeExtrasBtn).CornerRadius = UDim.new(0, 5)
 local cStroke = Instance.new("UIStroke"); cStroke.Thickness = 1.2; cStroke.Color = Color3.fromRGB(255, 120, 120); cStroke.ZIndex = 3; cStroke.Parent = closeExtrasBtn
+decorateButton(closeExtrasBtn)
 
 local function linkInputTouch(btn, cb)
-	btn.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then cb() end
-	end)
+	-- Activated only fires on a real press-and-release on the button, so scrolling or
+	-- sliding a finger across buttons no longer toggles them
+	btn.Activated:Connect(function() cb() end)
 end
 
 function shared.createAbsolutePositionedButton(name, text, yOffset, isBindable, customParent, globalStateVar, baseLabelString)
 	local container = Instance.new("Frame")
 	container.Name = name .. "_Container"
-	local rowThicknessPixel = (customParent == extrasScrollPanel) and 17 or 22
-	container.Size = UDim2.new((customParent == extrasScrollPanel) and 0.92 or 0.91, 0, 0, rowThicknessPixel)
+	container.Size = UDim2.new((customParent == extrasScrollPanel) and 0.92 or 0.91, 0, 0, 22)
 	container.Position = UDim2.new(0.04, 0, 0, yOffset)
 	container.BackgroundTransparency = 1
 	container.ZIndex = customParent and customParent.ZIndex or 5
 
 	local btn = Instance.new("TextButton")
 	btn.Name = name; btn.Size = isBindable and UDim2.new(0.78, 0, 1, 0) or UDim2.new(1, 0, 1, 0)
-	btn.BackgroundColor3 = Color3.fromRGB(12, 12, 20); btn.BackgroundTransparency = 0.15
-	btn.TextColor3 = Color3.fromRGB(245, 245, 255); btn.Text = text; btn.TextSize = 9.5
+	btn.BackgroundColor3 = THEME.button; btn.BackgroundTransparency = 0.1
+	btn.TextColor3 = Color3.fromRGB(245, 245, 255); btn.Text = text; btn.TextSize = 11
 	btn.Font = Enum.Font.GothamBold; btn.AutoButtonColor = false; btn.ZIndex = container.ZIndex; btn.Parent = container
-	local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 4); corner.Parent = btn
-	local stroke = Instance.new("UIStroke"); stroke.Thickness = 1.1; stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 6); corner.Parent = btn
+	local stroke = Instance.new("UIStroke"); stroke.Thickness = 1; stroke.Color = THEME.stroke; stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.ZIndex = btn.ZIndex; stroke.Parent = btn
-	table.insert(shared.allStrokes, stroke)
+	decorateButton(btn)
 
 	if globalStateVar ~= nil then
-		table.insert(colorManagedButtons, {buttonObject = btn, targetStateString = globalStateVar, labelString = baseLabelString or "OPTION"})
+		local bar = Instance.new("Frame")
+		bar.Name = "StateBar"; bar.Size = UDim2.new(0, 3, 0.56, 0); bar.Position = UDim2.new(0, 6, 0.22, 0)
+		bar.BackgroundColor3 = THEME.off; bar.BorderSizePixel = 0; bar.ZIndex = btn.ZIndex + 1; bar.Parent = btn
+		Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+		table.insert(colorManagedButtons, {buttonObject = btn, targetStateString = globalStateVar, labelString = baseLabelString or "OPTION", bar = bar})
 	end
 
 	local emuSig = Instance.new("BindableEvent")
 	emuSig.Name = "TextButtonEventEmulationSignal"; emuSig.Parent = btn
-	shared.keybindSignals[name] = emuSig -- FIX: lets keybinds actually trigger the button
+	shared.keybindSignals[name] = emuSig -- lets keybinds trigger the button
 
 	if isBindable then
 		local box = Instance.new("TextBox")
 		box.Name = "KeybindBox"; box.Size = UDim2.new(0.18, 0, 1, 0); box.Position = UDim2.new(0.82, 0, 0, 0)
-		box.BackgroundColor3 = Color3.fromRGB(8, 8, 14); box.BackgroundTransparency = 0.20
-		box.TextColor3 = Color3.fromRGB(0, 255, 150); box.Text = ""; box.PlaceholderText = "Bind"
-		box.PlaceholderColor3 = Color3.fromRGB(100, 100, 120); box.Font = Enum.Font.SourceSansBold
+		box.BackgroundColor3 = THEME.button; box.BackgroundTransparency = 0.1
+		box.TextColor3 = THEME.on; box.Text = ""; box.PlaceholderText = "Bind"
+		box.PlaceholderColor3 = Color3.fromRGB(100, 100, 125); box.Font = Enum.Font.GothamBold
 		box.TextSize = 10; box.ClearTextOnFocus = false; box.ZIndex = btn.ZIndex; box.Parent = container
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+		local boxStroke = Instance.new("UIStroke"); boxStroke.Thickness = 1; boxStroke.Color = THEME.stroke
+		boxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; boxStroke.Parent = box
+		shared.keybindBoxes[name] = box
 		box.FocusLost:Connect(function()
 			local inputKeyStr = box.Text:upper():gsub("%s+", "")
 			if inputKeyStr == "" then customKeybindRegistry[name] = nil return end
@@ -702,10 +823,10 @@ end
 -- ============================================================================
 -- PART 6: BUTTONS & SLIDERS
 -- ============================================================================
-local _, lockBtn, lockEmu = shared.createAbsolutePositionedButton("LockToggle", "CORE LOCK: OFF", 10, true, hudBackground, "locked", "CORE LOCK")
+local _, lockBtn, lockEmu = shared.createAbsolutePositionedButton("LockToggle", "CORE LOCK: OFF", 38, true, hudBackground, "locked", "CORE LOCK")
 lockBtn.Size = UDim2.new(0.78, 0, 0, 32)
 local keyBox = lockBtn.Parent:FindFirstChild("KeybindBox"); if keyBox then keyBox.Size = UDim2.new(0.18, 0, 0, 32) end
-local _, switchBtn, switchEmu = shared.createAbsolutePositionedButton("PartSwitch", "AIM MOD: HEAD", 48, true, hudBackground, nil)
+local _, switchBtn, switchEmu = shared.createAbsolutePositionedButton("PartSwitch", "AIM MOD: HEAD", 76, true, hudBackground, nil)
 switchBtn.Size = UDim2.new(0.78, 0, 0, 24); shared.switchButton = switchBtn
 local keyBox2 = switchBtn.Parent:FindFirstChild("KeybindBox"); if keyBox2 then keyBox2.Size = UDim2.new(0.18, 0, 0, 24) end
 local _, extendBtn = shared.createAbsolutePositionedButton("ExtendToggle", "[ + ]", 6, false, mainFrame, nil)
@@ -713,56 +834,61 @@ extendBtn.Parent.Position = UDim2.new(0, -38, 0, 6); extendBtn.Size = UDim2.new(
 
 shared.dragHandleButton = Instance.new("TextButton")
 shared.dragHandleButton.Size = UDim2.new(0.93, 0, 0, 20)
-shared.dragHandleButton.Position = UDim2.new(0.035, 0, 0, 78)
-shared.dragHandleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 32)
-shared.dragHandleButton.Text = ":: HOLD TO DRAG  |  v3.2 ::"
+shared.dragHandleButton.Position = UDim2.new(0.035, 0, 0, 106)
+shared.dragHandleButton.BackgroundColor3 = THEME.button
+shared.dragHandleButton.Text = ":: HOLD TO DRAG ::"
 shared.dragHandleButton.TextColor3 = Color3.fromRGB(150, 150, 170)
-shared.dragHandleButton.TextSize = 9
+shared.dragHandleButton.TextSize = 10
 shared.dragHandleButton.Font = Enum.Font.GothamBold
 shared.dragHandleButton.ZIndex = 5
 shared.dragHandleButton.Parent = hudBackground
-Instance.new("UICorner", shared.dragHandleButton).CornerRadius = UDim.new(0, 4)
-local stroke8 = Instance.new("UIStroke"); stroke8.Thickness = 1.5; stroke8.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-stroke8.ZIndex = 5; stroke8.Parent = shared.dragHandleButton; table.insert(shared.allStrokes, stroke8)
+Instance.new("UICorner", shared.dragHandleButton).CornerRadius = UDim.new(0, 6)
+local stroke8 = Instance.new("UIStroke"); stroke8.Color = THEME.stroke; stroke8.Thickness = 1; stroke8.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+stroke8.ZIndex = 5; stroke8.Parent = shared.dragHandleButton
 
-local _, modeBtn, modeEmu = shared.createAbsolutePositionedButton("ModeToggle", "MODE: PLAYERS", 6, true, extrasScrollPanel, nil)
-local _, crosshairBtn, crosshairEmu = shared.createAbsolutePositionedButton("CrosshairToggle", "CROSSHAIR: ON", 25, true, extrasScrollPanel, "crosshairEnabled", "CROSSHAIR")
-local _, fovBtn, fovEmu = shared.createAbsolutePositionedButton("FovToggle", "FOV: ON", 44, true, extrasScrollPanel, "fovEnabled", "FOV")
-local _, autoLockBtn, autoLockEmu = shared.createAbsolutePositionedButton("AutoLockToggle", "AUTOLOCK: OFF", 63, true, extrasScrollPanel, "autolockEnabled", "AUTOLOCK")
-local _, espMasterBtn, espMasterEmu = shared.createAbsolutePositionedButton("EspMasterToggle", "TACTICAL ESP: ON", 82, true, extrasScrollPanel, "espMasterEnabled", "TACTICAL ESP")
-local _, wallEspBtn, wallEspEmu = shared.createAbsolutePositionedButton("WallEspToggle", "WALL ESP: OFF", 101, true, extrasScrollPanel, "wallEspEnabled", "WALL ESP")
-local _, wallCheckBtn, wallCheckEmu = shared.createAbsolutePositionedButton("WallCheckToggle", "WALL CHECK: OFF", 120, true, extrasScrollPanel, "wallCheckEnabled", "WALL CHECK")
-local _, teamCheckBtn, teamCheckEmu = shared.createAbsolutePositionedButton("TeamCheckToggle", "TEAM CHECK: OFF", 139, true, extrasScrollPanel, "teamCheckEnabled", "TEAM CHECK")
-local _, friendCheckBtn, friendCheckEmu = shared.createAbsolutePositionedButton("FriendCheckToggle", "FRIEND CHECK: OFF", 158, true, extrasScrollPanel, "friendCheckEnabled", "FRIEND CHECK")
-local _, hitboxToggleBtn, hitboxToggleEmu = shared.createAbsolutePositionedButton("HitboxToggle", "EXPAND HITBOX: OFF", 177, true, extrasScrollPanel, "hitboxExpanded", "EXPAND HITBOX")
-local _, modifierBtn, modifierEmu = shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 196, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")
-local _, modalityBtn, modalityEmu = shared.createAbsolutePositionedButton("ModalityToggle", "SNAP DIR: BOTH ACTIVE", 215, true, extrasScrollPanel, nil)
+local _, modeBtn, modeEmu = shared.createAbsolutePositionedButton("ModeToggle", "MODE: PLAYERS", 8, true, extrasScrollPanel, nil)
+local _, crosshairBtn, crosshairEmu = shared.createAbsolutePositionedButton("CrosshairToggle", "CROSSHAIR: ON", 34, true, extrasScrollPanel, "crosshairEnabled", "CROSSHAIR")
+local _, fovBtn, fovEmu = shared.createAbsolutePositionedButton("FovToggle", "FOV: ON", 60, true, extrasScrollPanel, "fovEnabled", "FOV")
+local _, autoLockBtn, autoLockEmu = shared.createAbsolutePositionedButton("AutoLockToggle", "AUTOLOCK: OFF", 86, true, extrasScrollPanel, "autolockEnabled", "AUTOLOCK")
+local _, espMasterBtn, espMasterEmu = shared.createAbsolutePositionedButton("EspMasterToggle", "TACTICAL ESP: ON", 112, true, extrasScrollPanel, "espMasterEnabled", "TACTICAL ESP")
+local _, wallEspBtn, wallEspEmu = shared.createAbsolutePositionedButton("WallEspToggle", "WALL ESP: OFF", 138, true, extrasScrollPanel, "wallEspEnabled", "WALL ESP")
+local _, wallCheckBtn, wallCheckEmu = shared.createAbsolutePositionedButton("WallCheckToggle", "WALL CHECK: OFF", 164, true, extrasScrollPanel, "wallCheckEnabled", "WALL CHECK")
+local _, teamCheckBtn, teamCheckEmu = shared.createAbsolutePositionedButton("TeamCheckToggle", "TEAM CHECK: OFF", 190, true, extrasScrollPanel, "teamCheckEnabled", "TEAM CHECK")
+local _, friendCheckBtn, friendCheckEmu = shared.createAbsolutePositionedButton("FriendCheckToggle", "FRIEND CHECK: OFF", 216, true, extrasScrollPanel, "friendCheckEnabled", "FRIEND CHECK")
+local _, hitboxToggleBtn, hitboxToggleEmu = shared.createAbsolutePositionedButton("HitboxToggle", "EXPAND HITBOX: OFF", 242, true, extrasScrollPanel, "hitboxExpanded", "EXPAND HITBOX")
+local _, modifierBtn, modifierEmu = shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 268, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")
+local _, modalityBtn, modalityEmu = shared.createAbsolutePositionedButton("ModalityToggle", "SNAP DIR: BOTH ACTIVE", 294, true, extrasScrollPanel, nil)
 modeBtn.Text = "MODE: " .. shared.targetMode:upper()
 modalityBtn.Text = "SNAP DIR: " .. shared.lockModalityMode
 switchBtn.Text = "AIM MOD: " .. shared.targetPartName:upper()
 
 local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffset)
-	local container = Instance.new("Frame"); container.Name = name; container.Size = UDim2.new(0.92, 0, 0, 22)
-	container.Position = UDim2.new(0.04, 0, 0, yOffset); container.BackgroundColor3 = Color3.fromRGB(12, 12, 20)
-	container.BackgroundTransparency = 0.15; container.ZIndex = 1; container.Parent = extrasScrollPanel
-	local sCorner = Instance.new("UICorner"); sCorner.CornerRadius = UDim.new(0, 4); sCorner.Parent = container
-	local stroke = Instance.new("UIStroke"); stroke.Thickness = 1.1; stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.ZIndex = 1; stroke.Parent = container; table.insert(shared.allStrokes, stroke)
+	local container = Instance.new("Frame"); container.Name = name; container.Size = UDim2.new(0.92, 0, 0, 30)
+	container.Position = UDim2.new(0.04, 0, 0, yOffset); container.BackgroundColor3 = THEME.button
+	container.BackgroundTransparency = 0.1; container.ZIndex = 1; container.Parent = extrasScrollPanel
+	local sCorner = Instance.new("UICorner"); sCorner.CornerRadius = UDim.new(0, 6); sCorner.Parent = container
+	local stroke = Instance.new("UIStroke"); stroke.Thickness = 1; stroke.Color = THEME.stroke; stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.ZIndex = 1; stroke.Parent = container
 
-	local label = Instance.new("TextLabel"); label.Size = UDim2.new(1, 0, 0.45, 0); label.Position = UDim2.new(0, 0, 0, 0)
-	label.BackgroundTransparency = 1; label.TextColor3 = Color3.fromRGB(240, 240, 255); label.TextSize = 8
+	local label = Instance.new("TextLabel"); label.Size = UDim2.new(1, 0, 0, 15); label.Position = UDim2.new(0, 0, 0, 2)
+	label.BackgroundTransparency = 1; label.TextColor3 = Color3.fromRGB(240, 240, 255); label.TextSize = 10
 	label.Font = Enum.Font.GothamBold; label.Text = text .. ": " .. tostring(current); label.ZIndex = 1; label.Parent = container
 	table.insert(textSyncList, label)
 
-	local track = Instance.new("Frame"); track.Size = UDim2.new(0.85, 0, 0, 2); track.Position = UDim2.new(0.075, 0, 0.70, 0)
-	track.BackgroundColor3 = Color3.fromRGB(24, 24, 36); track.ZIndex = 1; track.Parent = container
-	local fill = Instance.new("Frame"); fill.Size = UDim2.new((current - min) / (max - min), 0, 1, 0); fill.ZIndex = 1
-	fill.Parent = track; table.insert(shared.themeBackgrounds, fill)
+	local track = Instance.new("Frame"); track.Size = UDim2.new(0.86, 0, 0, 4); track.Position = UDim2.new(0.07, 0, 0, 21)
+	track.BackgroundColor3 = Color3.fromRGB(34, 34, 52); track.BorderSizePixel = 0; track.ZIndex = 1; track.Parent = container
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+	local fill = Instance.new("Frame"); fill.Size = UDim2.new((current - min) / (max - min), 0, 1, 0); fill.BorderSizePixel = 0
+	fill.ZIndex = 1; fill.Parent = track; Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+	table.insert(shared.accentFills, fill)
+	local knob = Instance.new("Frame"); knob.Size = UDim2.new(0, 12, 0, 12); knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Position = UDim2.new((current - min) / (max - min), 0, 0.5, 0); knob.BackgroundColor3 = Color3.new(1, 1, 1)
+	knob.BorderSizePixel = 0; knob.ZIndex = 2; knob.Parent = track; Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
 	local active = false
-	local function update(pos)
-		local pct = math.clamp((pos.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1); local val = min + (pct * (max - min))
+	local function applyValue(val, pct)
 		fill.Size = UDim2.new(pct, 0, 1, 0)
+		knob.Position = UDim2.new(pct, 0, 0.5, 0)
 		if name == "PredSlider" then shared.PREDICTION_VALUE = val; label.Text = "PREDICTION: " .. string.format("%.2f", val)
 		elseif name == "SmoothSlider" then shared.SMOOTHNESS_VALUE = val; label.Text = "SMOOTHNESS: " .. string.format("%.2f", val)
 		elseif name == "FovSlider" then shared.FOV_RADIUS = math.floor(val); label.Text = "FOV RADIUS: " .. shared.FOV_RADIUS .. "px"
@@ -772,6 +898,11 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 		elseif name == "EspAlphaSlider" then shared.ESP_TRANSPARENCY = val; label.Text = "ESP TRANSPARENCY: " .. string.format("%.2f", val)
 		elseif name == "EspDistSlider" then shared.ESP_MAX_DISTANCE = math.floor(val); label.Text = "ESP MAX DISTANCE: " .. shared.ESP_MAX_DISTANCE .. " studs" end
 	end
+	local function update(pos)
+		local pct = math.clamp((pos.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+		applyValue(min + (pct * (max - min)), pct)
+	end
+	shared.sliderSetters[name] = function(v) applyValue(v, math.clamp((v - min) / (max - min), 0, 1)) end
 	container.InputBegan:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then active = true; extrasScrollPanel.ScrollingEnabled = false; update(i.Position) end
 	end)
@@ -783,15 +914,18 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 	end)
 end
 
-buildSliderAbsoluteFramework("PredSlider", "PREDICTION", 0, 10, shared.PREDICTION_VALUE, 240)
-buildSliderAbsoluteFramework("SmoothSlider", "SMOOTHNESS", 0, 1, shared.SMOOTHNESS_VALUE, 266)
-buildSliderAbsoluteFramework("FovSlider", "FOV RADIUS", shared.MIN_FOV_LIMIT, shared.MAX_FOV_LIMIT, shared.FOV_RADIUS, 292)
-buildSliderAbsoluteFramework("HitboxSlider", "HITBOX SCALE", shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT, shared.hitboxSizeValue, 318)
-buildSliderAbsoluteFramework("SpeedSlider", "WALK SPEED", 16, shared.MAX_WALKSPEED_LIMIT, shared.walkSpeedValue, 344)
-buildSliderAbsoluteFramework("JumpSlider", "JUMP POWER", 50, shared.MAX_JUMPPOWER_LIMIT, shared.jumpPowerValue, 370)
-buildSliderAbsoluteFramework("EspAlphaSlider", "ESP TRANSPARENCY", 0, 1, shared.ESP_TRANSPARENCY, 396)
-buildSliderAbsoluteFramework("EspDistSlider", "ESP MAX DISTANCE", 50, 10000, shared.ESP_MAX_DISTANCE, 422)
-local _, unloadBtn, unloadEmu = shared.createAbsolutePositionedButton("UnloadScript", "UNLOAD SCRIPT", 450, false, extrasScrollPanel, nil)
+buildSliderAbsoluteFramework("PredSlider", "PREDICTION", 0, 10, shared.PREDICTION_VALUE, 334)
+buildSliderAbsoluteFramework("SmoothSlider", "SMOOTHNESS", 0, 1, shared.SMOOTHNESS_VALUE, 368)
+buildSliderAbsoluteFramework("FovSlider", "FOV RADIUS", shared.MIN_FOV_LIMIT, shared.MAX_FOV_LIMIT, shared.FOV_RADIUS, 402)
+buildSliderAbsoluteFramework("HitboxSlider", "HITBOX SCALE", shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT, shared.hitboxSizeValue, 436)
+buildSliderAbsoluteFramework("SpeedSlider", "WALK SPEED", 16, shared.MAX_WALKSPEED_LIMIT, shared.walkSpeedValue, 470)
+buildSliderAbsoluteFramework("JumpSlider", "JUMP POWER", 50, shared.MAX_JUMPPOWER_LIMIT, shared.jumpPowerValue, 504)
+buildSliderAbsoluteFramework("EspAlphaSlider", "ESP TRANSPARENCY", 0, 1, shared.ESP_TRANSPARENCY, 538)
+buildSliderAbsoluteFramework("EspDistSlider", "ESP MAX DISTANCE", 50, 10000, shared.ESP_MAX_DISTANCE, 572)
+local sectionDivider = Instance.new("Frame")
+sectionDivider.Size = UDim2.new(0.92, 0, 0, 1); sectionDivider.Position = UDim2.new(0.04, 0, 0, 324)
+sectionDivider.BackgroundColor3 = THEME.stroke; sectionDivider.BorderSizePixel = 0; sectionDivider.ZIndex = 1; sectionDivider.Parent = extrasScrollPanel
+local _, unloadBtn, unloadEmu = shared.createAbsolutePositionedButton("UnloadScript", "UNLOAD SCRIPT", 610, false, extrasScrollPanel, nil)
 unloadBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
 
 -- Crosshair
@@ -874,15 +1008,31 @@ RunService.RenderStepped:Connect(function()
 	shared.fovCircle.Size = UDim2.new(0, shared.FOV_RADIUS * 2, 0, shared.FOV_RADIUS * 2); shared.fovCircle.Position = absoluteCenter
 	centerCrosshairContainer.Position = absoluteCenter; centerCrosshairContainer.Rotation = (tick() * shared.CROSSHAIR_SPIN_SPEED) % 360
 	local dynamicColor = Color3.fromHSV((tick() * shared.RAINBOW_SPEED) % 1, 0.95, 1)
-	shared.hudStroke.Color = dynamicColor; shared.subStroke.Color = dynamicColor; shared.circleStroke.Color = dynamicColor
+	shared.circleStroke.Color = dynamicColor
 	for _, data in ipairs(colorManagedButtons) do
 		pcall(function()
 			local isActiveState = shared[data.targetStateString]
 			data.buttonObject.Text = data.labelString .. ": " .. (isActiveState and "ON" or "OFF")
 			data.buttonObject.TextColor3 = isActiveState and Color3.fromRGB(0, 255, 150) or Color3.fromRGB(255, 60, 60)
+			if data.lastState ~= isActiveState then
+				data.lastState = isActiveState
+				TweenService:Create(data.buttonObject, TweenInfo.new(0.18), {BackgroundColor3 = isActiveState and THEME.buttonOn or THEME.buttonOff}):Play()
+				if data.bar then data.bar.BackgroundColor3 = isActiveState and THEME.on or THEME.off end
+			end
 		end)
 	end
 	for _, outlineStroke in ipairs(shared.allStrokes) do pcall(function() outlineStroke.Color = dynamicColor end) end
+	for _, accent in ipairs(shared.accentFills) do accent.BackgroundColor3 = dynamicColor end
+	local flowRotation = (tick() * 70) % 360
+	for _, g in ipairs(shared.flowGradients) do g.Rotation = flowRotation end
+	if shared.lockDot then
+		if shared.locked then
+			shared.lockDot.BackgroundColor3 = THEME.on
+			shared.lockDot.BackgroundTransparency = 0.15 + 0.35 * (0.5 + 0.5 * math.sin(tick() * 6))
+		else
+			shared.lockDot.BackgroundColor3 = Color3.fromRGB(80, 80, 110); shared.lockDot.BackgroundTransparency = 0
+		end
+	end
 	for _, textObj in ipairs(textSyncList) do pcall(function() if textObj and textObj.Parent then textObj.TextColor3 = dynamicColor end end) end
 	local espOk, espErr = pcall(shared.updateEspSectors)
 	if not espOk and not shared.__espErrShown then shared.__espErrShown = true; warn("[Camlock ESP] " .. tostring(espErr)) end
@@ -952,9 +1102,10 @@ linkInputTouch(switchBtn, coreLimbCycleMacro); switchEmu.Event:Connect(coreLimbC
 
 linkInputTouch(shared.extendButton, function()
 	shared.menuExpanded = true; extendBtn.Visible = false; extrasScrollPanel.Visible = true
+	if shared.configButton then shared.configButton.Visible = false end
 	-- keep the whole panel on screen (it used to hang off the bottom on smaller screens)
 	local viewH = camera.ViewportSize.Y
-	local panelH = math.max(150, math.min(480, viewH - 20))
+	local panelH = math.max(150, math.min(560, viewH - 20))
 	extrasScrollPanel.Size = UDim2.new(0, 290, 0, panelH)
 	local top = mainFrame.AbsolutePosition.Y
 	local yOff = math.clamp(0, 10 - top, viewH - 10 - panelH - top)
@@ -964,7 +1115,7 @@ end)
 linkInputTouch(closeExtrasBtn, function()
 	shared.menuExpanded = false; closeExtrasWrap.Visible = false
 	local closeTween = TweenService:Create(extrasScrollPanel, tweenInfo, {Position = UDim2.new(0, 0, 0, 0)})
-	closeTween:Play(); closeTween.Completed:Connect(function() if not shared.menuExpanded then extrasScrollPanel.Visible = false; extendBtn.Visible = true end end)
+	closeTween:Play(); closeTween.Completed:Connect(function() if not shared.menuExpanded then extrasScrollPanel.Visible = false; extendBtn.Visible = true; if shared.configButton then shared.configButton.Visible = true end end end)
 end)
 
 -- Helper so each toggle is wired to both click and keybind with one definition
@@ -1018,6 +1169,322 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 end)
 
+-- ============================================================================
+-- PART 9: CONFIG SLOTS (save / load / delete, with names)
+-- ============================================================================
+local SLOT_COUNT = 5
+local SLOT_FILE = "QuantumCamlockSlots.json"
+local SLOT_KEYS = {}
+for _, k in ipairs(SAVED_KEYS) do table.insert(SLOT_KEYS, k) end
+local SLIDER_KEYS = {
+	PredSlider = "PREDICTION_VALUE", SmoothSlider = "SMOOTHNESS_VALUE", FovSlider = "FOV_RADIUS", HitboxSlider = "hitboxSizeValue",
+	SpeedSlider = "walkSpeedValue", JumpSlider = "jumpPowerValue", EspAlphaSlider = "ESP_TRANSPARENCY", EspDistSlider = "ESP_MAX_DISTANCE",
+}
+
+shared.__camlockSlots = shared.__camlockSlots or {} -- also keeps slots for this session if the executor can't write files
+local slots = shared.__camlockSlots
+
+local function readSlotsFile()
+	if not (isfile and readfile and isfile(SLOT_FILE)) then return end
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(SLOT_FILE)) end)
+	if not ok or type(data) ~= "table" then return end
+	for i = 1, SLOT_COUNT do
+		local e = data[tostring(i)]
+		if type(e) == "table" and type(e.data) == "table" then slots[i] = e end
+	end
+end
+
+local function writeSlotsFile()
+	if not writefile then return false end
+	local out = {}
+	for i = 1, SLOT_COUNT do if slots[i] then out[tostring(i)] = slots[i] end end
+	local ok = pcall(function() writefile(SLOT_FILE, HttpService:JSONEncode(out)) end)
+	return ok
+end
+
+local function sanitizeSettings()
+	shared.FOV_RADIUS = math.clamp(shared.FOV_RADIUS, shared.MIN_FOV_LIMIT, shared.MAX_FOV_LIMIT)
+	shared.SMOOTHNESS_VALUE = math.clamp(shared.SMOOTHNESS_VALUE, 0, shared.MAX_SMOOTHNESS_LIMIT)
+	shared.PREDICTION_VALUE = math.clamp(shared.PREDICTION_VALUE, 0, shared.MAX_PREDICTION_LIMIT)
+	shared.hitboxSizeValue = math.clamp(shared.hitboxSizeValue, shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT)
+	shared.ESP_TRANSPARENCY = math.clamp(shared.ESP_TRANSPARENCY, 0, 1)
+	shared.ESP_MAX_DISTANCE = math.clamp(shared.ESP_MAX_DISTANCE, 50, 10000)
+	shared.walkSpeedValue = math.clamp(shared.walkSpeedValue, 16, shared.MAX_WALKSPEED_LIMIT)
+	shared.jumpPowerValue = math.clamp(shared.jumpPowerValue, 50, shared.MAX_JUMPPOWER_LIMIT)
+	if not table.find(shared.targetModeList, shared.targetMode) then shared.targetMode = "Players" end
+	shared.lockModalityIndex = math.clamp(math.floor(shared.lockModalityIndex), 1, #shared.lockModalityList)
+	shared.targetPartIndex = math.clamp(math.floor(shared.targetPartIndex), 1, #shared.targetPartList)
+	shared.lockModalityMode = shared.lockModalityList[shared.lockModalityIndex]
+	shared.targetPartName = shared.targetPartList[shared.targetPartIndex]
+end
+
+local function captureSlot(i, name)
+	local data, keys = {}, {}
+	for _, k in ipairs(SLOT_KEYS) do data[k] = shared[k] end
+	for btnName, code in pairs(customKeybindRegistry) do keys[btnName] = code.Name end
+	slots[i] = {name = name, data = data, keybinds = keys}
+end
+
+local function applySlot(i)
+	local e = slots[i]
+	if not e then return false end
+	for _, k in ipairs(SLOT_KEYS) do
+		local v = e.data[k]
+		if v ~= nil and type(v) == type(shared[k]) then shared[k] = v end
+	end
+	sanitizeSettings()
+
+	-- sync every control with the loaded values
+	for sliderName, key in pairs(SLIDER_KEYS) do
+		local setter = shared.sliderSetters[sliderName]
+		if setter then setter(shared[key]) end
+	end
+	modeBtn.Text = "MODE: " .. shared.targetMode:upper()
+	modalityBtn.Text = "SNAP DIR: " .. shared.lockModalityMode
+	switchBtn.Text = "AIM MOD: " .. shared.targetPartName:upper()
+	centerCrosshairContainer.Visible = shared.crosshairEnabled
+	shared.fovCircle.Visible = shared.fovEnabled
+	shared.clearTargetEsp()
+	shared.refreshHitboxState() -- reverts hitboxes automatically when the slot has them off
+	if not shared.modifiersActive then
+		local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = 16; hum.JumpPower = 50; pcall(function() hum.JumpHeight = 7.2 end) end
+	end
+
+	-- keybinds
+	local keys = type(e.keybinds) == "table" and e.keybinds or {}
+	for btnName, box in pairs(shared.keybindBoxes) do
+		local code
+		if type(keys[btnName]) == "string" then
+			local ok, found = pcall(function() return Enum.KeyCode[keys[btnName]] end)
+			if ok then code = found end
+		end
+		customKeybindRegistry[btnName] = code
+		box.Text = code and code.Name or ""
+	end
+	return true
+end
+
+-- ---- UI
+local PANEL_H = 226
+local configBtnContainer, configBtn = shared.createAbsolutePositionedButton("ConfigToggle", "[ C ]", 44, false, mainFrame, nil)
+configBtnContainer.Position = UDim2.new(0, -38, 0, 44); configBtn.Size = UDim2.new(0, 32, 0, 32)
+shared.configButton = configBtn
+
+local configPanel = Instance.new("Frame")
+configPanel.Name = "ConfigPanel"; configPanel.Size = UDim2.new(0, 290, 0, PANEL_H)
+configPanel.BackgroundColor3 = Color3.new(1, 1, 1); configPanel.BackgroundTransparency = 0.1
+configPanel.ZIndex = 1; configPanel.Visible = false; configPanel.Parent = mainFrame
+Instance.new("UICorner", configPanel).CornerRadius = UDim.new(0, 10); addGradient(configPanel)
+local cfgStroke = Instance.new("UIStroke"); cfgStroke.Thickness = 1.5; cfgStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+cfgStroke.Parent = configPanel; addFlowingBorder(cfgStroke)
+
+local cfgTitle = Instance.new("TextLabel")
+cfgTitle.Size = UDim2.new(0.92, 0, 0, 20); cfgTitle.Position = UDim2.new(0.04, 0, 0, 8); cfgTitle.BackgroundTransparency = 1
+cfgTitle.Font = Enum.Font.GothamBold; cfgTitle.TextSize = 11; cfgTitle.Text = "CONFIG SLOTS"; cfgTitle.TextColor3 = Color3.fromRGB(240, 240, 255)
+cfgTitle.ZIndex = 2; cfgTitle.Parent = configPanel; table.insert(textSyncList, cfgTitle)
+
+local function styleBox(inst, strokeThickness)
+	Instance.new("UICorner", inst).CornerRadius = UDim.new(0, 6)
+	local st = Instance.new("UIStroke"); st.Thickness = strokeThickness or 1; st.Color = THEME.stroke; st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	st.Parent = inst
+end
+
+local function makeCfgButton(text, x, w, y)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(w, 0, 0, 24); b.Position = UDim2.new(x, 0, 0, y)
+	b.BackgroundColor3 = THEME.button; b.BackgroundTransparency = 0.1
+	b.TextColor3 = Color3.fromRGB(245, 245, 255); b.Text = text; b.TextSize = 10; b.Font = Enum.Font.GothamBold
+	b.AutoButtonColor = false; b.ZIndex = 2; b.Parent = configPanel
+	styleBox(b)
+	decorateButton(b)
+	return b
+end
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(0.92, 0, 0, 22); statusLabel.Position = UDim2.new(0.04, 0, 0, 36 + SLOT_COUNT * 30 + 4)
+statusLabel.BackgroundTransparency = 1; statusLabel.Font = Enum.Font.Gotham; statusLabel.TextSize = 9
+statusLabel.TextColor3 = Color3.fromRGB(150, 150, 170); statusLabel.TextWrapped = true
+statusLabel.Text = writefile and "Slots are saved to your executor's workspace folder." or "No file access: slots last until you leave the game."
+statusLabel.ZIndex = 2; statusLabel.Parent = configPanel
+
+local function setStatus(text, good)
+	statusLabel.Text = text
+	statusLabel.TextColor3 = good and Color3.fromRGB(0, 255, 150) or Color3.fromRGB(255, 120, 120)
+end
+
+local rows = {}
+local pendingConfirm = {}
+
+local function refreshRow(i)
+	local r, e = rows[i], slots[i]
+	r.nameBox.Text = e and e.name or ""
+	r.nameBox.TextColor3 = e and Color3.fromRGB(0, 255, 150) or Color3.fromRGB(150, 150, 170)
+	r.load.TextTransparency = e and 0 or 0.55
+	r.del.TextTransparency = e and 0 or 0.55
+end
+
+local function cleanName(text, i)
+	local t = (text or ""):match("^%s*(.-)%s*$")
+	if t == "" then t = "Slot " .. i end
+	return t:sub(1, 18)
+end
+
+local function confirmable(btn, id, normalText, needsConfirm, action)
+	linkInputTouch(btn, function()
+		if needsConfirm() and not pendingConfirm[id] then
+			pendingConfirm[id] = true; btn.Text = "SURE?"
+			task.delay(2, function() if pendingConfirm[id] then pendingConfirm[id] = nil; btn.Text = normalText end end)
+			return
+		end
+		pendingConfirm[id] = nil; btn.Text = normalText
+		action()
+	end)
+end
+
+for i = 1, SLOT_COUNT do
+	local y = 36 + (i - 1) * 30
+	local nameBox = Instance.new("TextBox")
+	nameBox.Size = UDim2.new(0.34, 0, 0, 24); nameBox.Position = UDim2.new(0.04, 0, 0, y)
+	nameBox.BackgroundColor3 = THEME.button; nameBox.BackgroundTransparency = 0.1
+	nameBox.Font = Enum.Font.GothamBold; nameBox.TextSize = 9.5; nameBox.ClearTextOnFocus = false
+	nameBox.PlaceholderText = "Slot " .. i; nameBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 120)
+	nameBox.Text = ""; nameBox.ZIndex = 2; nameBox.Parent = configPanel
+	styleBox(nameBox)
+
+	local save = makeCfgButton("SAVE", 0.40, 0.18, y)
+	local load = makeCfgButton("LOAD", 0.59, 0.18, y)
+	local del = makeCfgButton("DEL", 0.78, 0.18, y)
+	rows[i] = {nameBox = nameBox, save = save, load = load, del = del}
+
+	nameBox.FocusLost:Connect(function()
+		if slots[i] then -- renaming an existing slot
+			slots[i].name = cleanName(nameBox.Text, i)
+			nameBox.Text = slots[i].name
+			writeSlotsFile()
+		end
+	end)
+
+	confirmable(save, "save" .. i, "SAVE", function() return slots[i] ~= nil end, function()
+		local name = cleanName(nameBox.Text, i)
+		captureSlot(i, name)
+		local wrote = writeSlotsFile()
+		refreshRow(i)
+		setStatus(wrote and ("Saved to slot " .. i .. ": " .. name) or ("Saved to slot " .. i .. " (this session only)"), true)
+	end)
+
+	linkInputTouch(load, function()
+		if not slots[i] then setStatus("Slot " .. i .. " is empty.", false) return end
+		applySlot(i)
+		setStatus("Loaded slot " .. i .. ": " .. slots[i].name, true)
+	end)
+
+	confirmable(del, "del" .. i, "DEL", function() return slots[i] ~= nil end, function()
+		if not slots[i] then setStatus("Slot " .. i .. " is already empty.", false) return end
+		slots[i] = nil
+		writeSlotsFile()
+		refreshRow(i)
+		setStatus("Deleted slot " .. i .. ".", true)
+	end)
+end
+
+readSlotsFile()
+for i = 1, SLOT_COUNT do refreshRow(i) end
+
+-- restore keybinds saved by the automatic config
+if pendingKeybinds then
+	for btnName, keyName in pairs(pendingKeybinds) do
+		local box = shared.keybindBoxes[btnName]
+		if box and type(keyName) == "string" then
+			local ok, code = pcall(function() return Enum.KeyCode[keyName] end)
+			if ok and code then customKeybindRegistry[btnName] = code; box.Text = code.Name end
+		end
+	end
+end
+
+-- open / close, mirrors the extras panel
+shared.configExpanded = false
+local closeCfgBtn = Instance.new("TextButton")
+closeCfgBtn.Name = "CloseConfig"; closeCfgBtn.Size = UDim2.new(0, 32, 0, 32); closeCfgBtn.Position = UDim2.new(0, -338, 0, 6)
+closeCfgBtn.BackgroundColor3 = Color3.fromRGB(12, 12, 20); closeCfgBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
+closeCfgBtn.Text = "[ - ]"; closeCfgBtn.Font = Enum.Font.GothamBold; closeCfgBtn.TextSize = 10.5
+closeCfgBtn.AutoButtonColor = false; closeCfgBtn.ZIndex = 3; closeCfgBtn.Visible = false; closeCfgBtn.Parent = mainFrame
+Instance.new("UICorner", closeCfgBtn).CornerRadius = UDim.new(0, 5)
+local closeCfgStroke = Instance.new("UIStroke"); closeCfgStroke.Thickness = 1.2; closeCfgStroke.Color = Color3.fromRGB(255, 120, 120)
+closeCfgStroke.ZIndex = 3; closeCfgStroke.Parent = closeCfgBtn
+decorateButton(closeCfgBtn)
+
+linkInputTouch(configBtn, function()
+	if shared.menuExpanded then return end
+	shared.configExpanded = true
+	extendBtn.Visible = false; configBtn.Visible = false
+	configPanel.Visible = true
+	local viewH = camera.ViewportSize.Y
+	local top = mainFrame.AbsolutePosition.Y
+	local lo = 10 - top
+	local yOff = math.clamp(0, lo, math.max(lo, viewH - 10 - PANEL_H - top))
+	local openTween = TweenService:Create(configPanel, tweenInfo, {Position = UDim2.new(0, -295, 0, yOff)})
+	openTween:Play()
+	openTween.Completed:Connect(function() if shared.configExpanded then closeCfgBtn.Visible = true end end)
+end)
+
+linkInputTouch(closeCfgBtn, function()
+	shared.configExpanded = false; closeCfgBtn.Visible = false
+	local closeTween = TweenService:Create(configPanel, tweenInfo, {Position = UDim2.new(0, 0, 0, 0)})
+	closeTween:Play()
+	closeTween.Completed:Connect(function()
+		if not shared.configExpanded then
+			configPanel.Visible = false
+			if not shared.menuExpanded then extendBtn.Visible = true; configBtn.Visible = true end
+		end
+	end)
+end)
+
+-- ============================================================================
+-- PART 10: SHINE (diagonal light sweep across the whole GUI)
+-- ============================================================================
+local SHINE_PERIOD, SHINE_DURATION, SHINE_OPACITY = 3, 0.9, 0.5
+local shineLayers = {}
+
+local function addShine(target)
+	local clip = Instance.new("Frame")
+	clip.Name = "ShineClip"; clip.BackgroundTransparency = 1; clip.ClipsDescendants = true; clip.Active = false
+	clip.ZIndex = 50; clip.Visible = false; clip.Parent = mainFrame
+	local band = Instance.new("Frame")
+	band.Name = "ShineBand"; band.BackgroundColor3 = Color3.new(1, 1, 1); band.BorderSizePixel = 0; band.Active = false
+	band.Size = UDim2.new(0.3, 0, 2, 0); band.AnchorPoint = Vector2.new(0.5, 0.5); band.Rotation = 20; band.ZIndex = 50; band.Parent = clip
+	local fade = Instance.new("UIGradient") -- soft edges, brightest (SHINE_OPACITY) in the middle
+	fade.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 1 - SHINE_OPACITY), NumberSequenceKeypoint.new(1, 1),
+	})
+	fade.Parent = band
+	table.insert(shineLayers, {target = target, clip = clip, band = band})
+end
+
+addShine(hudBackground); addShine(extrasScrollPanel); addShine(configPanel); addShine(extendBtn); addShine(configBtn)
+
+local shineEpoch = tick()
+RunService.RenderStepped:Connect(function()
+	if GEN ~= shared.__camlockGen then return end
+	local t = (tick() - shineEpoch) % SHINE_PERIOD
+	local active = t < SHINE_DURATION
+	local p = active and (t / SHINE_DURATION) or 0
+	p = p * p * (3 - 2 * p) -- ease in/out
+	local origin = mainFrame.AbsolutePosition
+	for _, layer in ipairs(shineLayers) do
+		local target = layer.target
+		if active and target.Visible and target.AbsoluteSize.X > 0 then
+			local pos, size = target.AbsolutePosition, target.AbsoluteSize
+			layer.clip.Position = UDim2.fromOffset(pos.X - origin.X, pos.Y - origin.Y)
+			layer.clip.Size = UDim2.fromOffset(size.X, size.Y)
+			layer.band.Position = UDim2.new(-0.3 + p * 1.6, 0, 0.5, 0)
+			layer.clip.Visible = true
+		else
+			layer.clip.Visible = false
+		end
+	end
+end)
+
 function shared.unload()
 	saveConfig()
 	shared.__camlockGen = (shared.__camlockGen or 0) + 1 -- turns every loop/handler of this run into a no-op
@@ -1035,7 +1502,7 @@ end
 bindAction(unloadBtn, unloadEmu, function() shared.unload() end)
 
 task.spawn(function()
-	while task.wait(10) do
+	while task.wait(2) do
 		if GEN ~= shared.__camlockGen then break end
 		saveConfig()
 	end
@@ -1048,4 +1515,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v3.2 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v3.6 loaded. RightShift = hide/show menu.")
