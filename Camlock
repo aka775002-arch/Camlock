@@ -72,6 +72,7 @@ shared.bodyRotationSpeed = 0.15
 
 shared.locked = false; shared.autolockEnabled = false
 shared.triggerbotEnabled = false
+shared.clickPosX = 0.85; shared.clickPosY = 0.6; shared.clickPosSet = false
 shared.friendCheckEnabled = false; shared.wallCheckEnabled = false; shared.teamCheckEnabled = false
 shared.wallEspEnabled = false
 shared.crosshairEnabled = true; shared.espMasterEnabled = true
@@ -110,7 +111,8 @@ local CONFIG_FILE = "QuantumCamlockConfig.json"
 local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitboxSizeValue", "ESP_TRANSPARENCY", "ESP_MAX_DISTANCE",
 	"crosshairEnabled", "fovEnabled", "espMasterEnabled", "wallEspEnabled", "wallCheckEnabled", "teamCheckEnabled",
 	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex",
-	"hitboxExpanded", "autolockEnabled", "modifiersActive", "walkSpeedValue", "jumpPowerValue", "triggerbotEnabled"}
+	"hitboxExpanded", "autolockEnabled", "modifiersActive", "walkSpeedValue", "jumpPowerValue", "triggerbotEnabled",
+	"clickPosX", "clickPosY", "clickPosSet"}
 local pendingKeybinds, lastSavedConfig = nil, nil
 
 local function saveConfig()
@@ -647,15 +649,26 @@ end
 -- PART 5: DUAL-PANEL MASTER FRAMES
 -- ============================================================================
 local THEME = {
-	panelTop = Color3.fromRGB(18, 18, 30), panelBottom = Color3.fromRGB(6, 6, 11),
-	button = Color3.fromRGB(22, 22, 36), buttonOn = Color3.fromRGB(14, 46, 36), buttonOff = Color3.fromRGB(46, 18, 24),
-	stroke = Color3.fromRGB(50, 50, 74), on = Color3.fromRGB(0, 255, 150), off = Color3.fromRGB(255, 70, 80),
+	panelTop = Color3.fromRGB(14, 18, 34), panelBottom = Color3.fromRGB(4, 5, 12),
+	button = Color3.fromRGB(16, 20, 38), buttonOn = Color3.fromRGB(10, 50, 44), buttonOff = Color3.fromRGB(46, 14, 28),
+	stroke = Color3.fromRGB(40, 52, 90), on = Color3.fromRGB(0, 255, 170), off = Color3.fromRGB(255, 60, 100),
 }
 shared.accentFills = {}
 
+local UI_FONT, TITLE_FONT
+local function pickFont(names, fallback)
+	for _, n in ipairs(names) do
+		local ok, f = pcall(function() return Enum.Font[n] end)
+		if ok and f then return f end
+	end
+	return fallback
+end
+UI_FONT = pickFont({"Jura", "Sarpanch", "Code"}, Enum.Font.GothamBold)
+TITLE_FONT = pickFont({"Sarpanch", "Jura", "Code"}, Enum.Font.GothamBold)
+
 local function addGradient(inst)
 	local g = Instance.new("UIGradient")
-	g.Rotation = 90; g.Color = ColorSequence.new(THEME.panelTop, THEME.panelBottom); g.Parent = inst
+	g.Rotation = 125; g.Color = ColorSequence.new(THEME.panelTop, THEME.panelBottom); g.Parent = inst
 end
 
 local function rainbowSequence()
@@ -708,7 +721,7 @@ local hudBackground = Instance.new("Frame")
 hudBackground.Name = "HUDBackdrop"; hudBackground.Size = UDim2.new(1, 0, 1, 0); hudBackground.BackgroundColor3 = Color3.new(1, 1, 1)
 hudBackground.BackgroundTransparency = 0.1; hudBackground.ZIndex = 5; hudBackground.Parent = mainFrame
 table.insert(shared.themeBackgrounds, hudBackground)
-local frameCorner = Instance.new("UICorner"); frameCorner.CornerRadius = UDim.new(0, 10); frameCorner.Parent = hudBackground; addGradient(hudBackground)
+local frameCorner = Instance.new("UICorner"); frameCorner.CornerRadius = UDim.new(0, 4); frameCorner.Parent = hudBackground; addGradient(hudBackground)
 shared.hudStroke = Instance.new("UIStroke"); shared.hudStroke.Thickness = 1.5; shared.hudStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 shared.hudStroke.ZIndex = 5; shared.hudStroke.Parent = hudBackground
 addFlowingBorder(shared.hudStroke)
@@ -718,14 +731,14 @@ local hudShadow = Instance.new("Frame")
 hudShadow.Name = "HUDShadow"; hudShadow.Size = UDim2.new(1, 0, 1, 0); hudShadow.Position = UDim2.new(0, 0, 0, 5)
 hudShadow.BackgroundColor3 = Color3.new(0, 0, 0); hudShadow.BackgroundTransparency = 0.6; hudShadow.BorderSizePixel = 0
 hudShadow.ZIndex = 4; hudShadow.Parent = mainFrame
-Instance.new("UICorner", hudShadow).CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", hudShadow).CornerRadius = UDim.new(0, 6)
 
 -- header: title, version and a lock-status dot
 local headerTitle = Instance.new("TextLabel")
 headerTitle.Name = "HeaderTitle"; headerTitle.Size = UDim2.new(1, -38, 0, 20); headerTitle.Position = UDim2.new(0, 28, 0, 8)
-headerTitle.BackgroundTransparency = 1; headerTitle.Font = Enum.Font.GothamBold; headerTitle.TextSize = 11; headerTitle.TextScaled = true
+headerTitle.BackgroundTransparency = 1; headerTitle.Font = TITLE_FONT; headerTitle.TextSize = 11; headerTitle.TextScaled = true
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left; headerTitle.TextColor3 = Color3.new(1, 1, 1)
-headerTitle.Text = "UNIVERSAL CAMLOCK  |  v3.9"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
+headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.0"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
 local titleSizeLimit = Instance.new("UITextSizeConstraint"); titleSizeLimit.MaxTextSize = 11; titleSizeLimit.MinTextSize = 6; titleSizeLimit.Parent = headerTitle
 local titleGradient = Instance.new("UIGradient"); titleGradient.Color = rainbowSequence(); titleGradient.Parent = headerTitle
 table.insert(shared.flowGradients, titleGradient)
@@ -733,7 +746,7 @@ table.insert(shared.flowGradients, titleGradient)
 shared.lockDot = Instance.new("Frame")
 shared.lockDot.Name = "LockDot"; shared.lockDot.Size = UDim2.new(0, 9, 0, 9); shared.lockDot.Position = UDim2.new(0, 12, 0, 14)
 shared.lockDot.BackgroundColor3 = Color3.fromRGB(80, 80, 110); shared.lockDot.BorderSizePixel = 0; shared.lockDot.ZIndex = 5; shared.lockDot.Parent = hudBackground
-Instance.new("UICorner", shared.lockDot).CornerRadius = UDim.new(1, 0)
+Instance.new("UICorner", shared.lockDot).CornerRadius = UDim.new(0, 1); shared.lockDot.Rotation = 45
 
 local headerLine = Instance.new("Frame")
 headerLine.Size = UDim2.new(0.92, 0, 0, 1); headerLine.Position = UDim2.new(0.04, 0, 0, 30)
@@ -756,7 +769,7 @@ extrasScrollPanel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 130)
 extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 698)
 extrasScrollPanel.Parent = mainFrame
 table.insert(shared.themeBackgrounds, extrasScrollPanel)
-local extrasCorner = Instance.new("UICorner"); extrasCorner.CornerRadius = UDim.new(0, 10); extrasCorner.Parent = extrasScrollPanel; addGradient(extrasScrollPanel)
+local extrasCorner = Instance.new("UICorner"); extrasCorner.CornerRadius = UDim.new(0, 4); extrasCorner.Parent = extrasScrollPanel; addGradient(extrasScrollPanel)
 shared.subStroke = Instance.new("UIStroke"); shared.subStroke.Thickness = 1.5; shared.subStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 shared.subStroke.ZIndex = 1; shared.subStroke.Parent = extrasScrollPanel
 addFlowingBorder(shared.subStroke)
@@ -765,9 +778,9 @@ local closeExtrasWrap, closeExtrasBtn = Instance.new("Frame"), Instance.new("Tex
 closeExtrasWrap.Name = "CloseExtras_Container"; closeExtrasWrap.Size = UDim2.new(0, 32, 0, 32); closeExtrasWrap.Position = UDim2.new(0, -338, 0, 6)
 closeExtrasWrap.BackgroundTransparency = 1; closeExtrasWrap.ZIndex = 3; closeExtrasWrap.Visible = false; closeExtrasWrap.Parent = mainFrame
 closeExtrasBtn.Name = "CloseExtras"; closeExtrasBtn.Size = UDim2.new(1, 0, 1, 0); closeExtrasBtn.BackgroundColor3 = Color3.fromRGB(12, 12, 20)
-closeExtrasBtn.TextColor3 = Color3.fromRGB(255, 120, 120); closeExtrasBtn.Text = "[ - ]"; closeExtrasBtn.Font = Enum.Font.GothamBold
+closeExtrasBtn.TextColor3 = Color3.fromRGB(255, 120, 120); closeExtrasBtn.Text = "[ - ]"; closeExtrasBtn.Font = UI_FONT
 closeExtrasBtn.TextSize = 10.5; closeExtrasBtn.AutoButtonColor = false; closeExtrasBtn.ZIndex = 3; closeExtrasBtn.Parent = closeExtrasWrap
-Instance.new("UICorner", closeExtrasBtn).CornerRadius = UDim.new(0, 5)
+Instance.new("UICorner", closeExtrasBtn).CornerRadius = UDim.new(0, 3)
 local cStroke = Instance.new("UIStroke"); cStroke.Thickness = 1.2; cStroke.Color = Color3.fromRGB(255, 120, 120); cStroke.ZIndex = 3; cStroke.Parent = closeExtrasBtn
 decorateButton(closeExtrasBtn)
 
@@ -788,9 +801,9 @@ function shared.createAbsolutePositionedButton(name, text, yOffset, isBindable, 
 	local btn = Instance.new("TextButton")
 	btn.Name = name; btn.Size = isBindable and UDim2.new(0.78, 0, 1, 0) or UDim2.new(1, 0, 1, 0)
 	btn.BackgroundColor3 = THEME.button; btn.BackgroundTransparency = 0.1
-	btn.TextColor3 = Color3.fromRGB(245, 245, 255); btn.Text = text; btn.TextSize = 11
-	btn.Font = Enum.Font.GothamBold; btn.AutoButtonColor = false; btn.ZIndex = container.ZIndex; btn.Parent = container
-	local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 6); corner.Parent = btn
+	btn.TextColor3 = Color3.fromRGB(245, 245, 255); btn.Text = text; btn.TextSize = 12
+	btn.Font = UI_FONT; btn.AutoButtonColor = false; btn.ZIndex = container.ZIndex; btn.Parent = container
+	local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 3); corner.Parent = btn
 	local stroke = Instance.new("UIStroke"); stroke.Thickness = 1; stroke.Color = THEME.stroke; stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.ZIndex = btn.ZIndex; stroke.Parent = btn
 	decorateButton(btn)
@@ -812,9 +825,9 @@ function shared.createAbsolutePositionedButton(name, text, yOffset, isBindable, 
 		box.Name = "KeybindBox"; box.Size = UDim2.new(0.18, 0, 1, 0); box.Position = UDim2.new(0.82, 0, 0, 0)
 		box.BackgroundColor3 = THEME.button; box.BackgroundTransparency = 0.1
 		box.TextColor3 = THEME.on; box.Text = ""; box.PlaceholderText = "Bind"
-		box.PlaceholderColor3 = Color3.fromRGB(100, 100, 125); box.Font = Enum.Font.GothamBold
-		box.TextSize = 10; box.ClearTextOnFocus = false; box.ZIndex = btn.ZIndex; box.Parent = container
-		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+		box.PlaceholderColor3 = Color3.fromRGB(100, 100, 125); box.Font = UI_FONT
+		box.TextSize = 11; box.ClearTextOnFocus = false; box.ZIndex = btn.ZIndex; box.Parent = container
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 3)
 		local boxStroke = Instance.new("UIStroke"); boxStroke.Thickness = 1; boxStroke.Color = THEME.stroke
 		boxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; boxStroke.Parent = box
 		shared.keybindBoxes[name] = box
@@ -852,11 +865,11 @@ shared.dragHandleButton.Position = UDim2.new(0.035, 0, 0, 106)
 shared.dragHandleButton.BackgroundColor3 = THEME.button
 shared.dragHandleButton.Text = ":: HOLD TO DRAG ::"
 shared.dragHandleButton.TextColor3 = Color3.fromRGB(150, 150, 170)
-shared.dragHandleButton.TextSize = 10
-shared.dragHandleButton.Font = Enum.Font.GothamBold
+shared.dragHandleButton.TextSize = 11
+shared.dragHandleButton.Font = UI_FONT
 shared.dragHandleButton.ZIndex = 5
 shared.dragHandleButton.Parent = hudBackground
-Instance.new("UICorner", shared.dragHandleButton).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", shared.dragHandleButton).CornerRadius = UDim.new(0, 3)
 local stroke8 = Instance.new("UIStroke"); stroke8.Color = THEME.stroke; stroke8.Thickness = 1; stroke8.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 stroke8.ZIndex = 5; stroke8.Parent = shared.dragHandleButton
 
@@ -873,7 +886,7 @@ local _, hitboxToggleBtn, hitboxToggleEmu = shared.createAbsolutePositionedButto
 local _, modifierBtn, modifierEmu = shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 268, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")
 local _, modalityBtn, modalityEmu = shared.createAbsolutePositionedButton("ModalityToggle", "SNAP DIR: BOTH ACTIVE", 294, true, extrasScrollPanel, nil)
 local _, triggerbotBtn, triggerbotEmu = shared.createAbsolutePositionedButton("TriggerbotToggle", "TRIGGERBOT: OFF", 320, true, extrasScrollPanel, "triggerbotEnabled", "TRIGGERBOT")
-local _, fireSetBtn = shared.createAbsolutePositionedButton("SetFireButton", "SET FIRE BUTTON", 346, false, extrasScrollPanel, nil)
+local _, fireSetBtn = shared.createAbsolutePositionedButton("SetFireButton", "SET CLICK POSITION", 346, false, extrasScrollPanel, nil)
 modeBtn.Text = "MODE: " .. shared.targetMode:upper()
 modalityBtn.Text = "SNAP DIR: " .. shared.lockModalityMode
 switchBtn.Text = "AIM MOD: " .. shared.targetPartName:upper()
@@ -882,13 +895,13 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 	local container = Instance.new("Frame"); container.Name = name; container.Size = UDim2.new(0.92, 0, 0, 30)
 	container.Position = UDim2.new(0.04, 0, 0, yOffset); container.BackgroundColor3 = THEME.button
 	container.BackgroundTransparency = 0.1; container.ZIndex = 1; container.Parent = extrasScrollPanel
-	local sCorner = Instance.new("UICorner"); sCorner.CornerRadius = UDim.new(0, 6); sCorner.Parent = container
+	local sCorner = Instance.new("UICorner"); sCorner.CornerRadius = UDim.new(0, 3); sCorner.Parent = container
 	local stroke = Instance.new("UIStroke"); stroke.Thickness = 1; stroke.Color = THEME.stroke; stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.ZIndex = 1; stroke.Parent = container
 
 	local label = Instance.new("TextLabel"); label.Size = UDim2.new(1, 0, 0, 15); label.Position = UDim2.new(0, 0, 0, 2)
-	label.BackgroundTransparency = 1; label.TextColor3 = Color3.fromRGB(240, 240, 255); label.TextSize = 10
-	label.Font = Enum.Font.GothamBold; label.Text = text .. ": " .. tostring(current); label.ZIndex = 1; label.Parent = container
+	label.BackgroundTransparency = 1; label.TextColor3 = Color3.fromRGB(240, 240, 255); label.TextSize = 11
+	label.Font = UI_FONT; label.Text = text .. ": " .. tostring(current); label.ZIndex = 1; label.Parent = container
 	table.insert(textSyncList, label)
 
 	local track = Instance.new("Frame"); track.Size = UDim2.new(0.86, 0, 0, 4); track.Position = UDim2.new(0.07, 0, 0, 21)
@@ -899,7 +912,7 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 	table.insert(shared.accentFills, fill)
 	local knob = Instance.new("Frame"); knob.Size = UDim2.new(0, 12, 0, 12); knob.AnchorPoint = Vector2.new(0.5, 0.5)
 	knob.Position = UDim2.new((current - min) / (max - min), 0, 0.5, 0); knob.BackgroundColor3 = Color3.new(1, 1, 1)
-	knob.BorderSizePixel = 0; knob.ZIndex = 2; knob.Parent = track; Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+	knob.BorderSizePixel = 0; knob.ZIndex = 2; knob.Parent = track; Instance.new("UICorner", knob).CornerRadius = UDim.new(0, 2); knob.Rotation = 45
 
 	local active = false
 	local function applyValue(val, pct)
@@ -1291,17 +1304,17 @@ local configPanel = Instance.new("Frame")
 configPanel.Name = "ConfigPanel"; configPanel.Size = UDim2.new(0, 290, 0, PANEL_H)
 configPanel.BackgroundColor3 = Color3.new(1, 1, 1); configPanel.BackgroundTransparency = 0.1
 configPanel.ZIndex = 1; configPanel.Visible = false; configPanel.Parent = mainFrame
-Instance.new("UICorner", configPanel).CornerRadius = UDim.new(0, 10); addGradient(configPanel)
+Instance.new("UICorner", configPanel).CornerRadius = UDim.new(0, 4); addGradient(configPanel)
 local cfgStroke = Instance.new("UIStroke"); cfgStroke.Thickness = 1.5; cfgStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 cfgStroke.Parent = configPanel; addFlowingBorder(cfgStroke)
 
 local cfgTitle = Instance.new("TextLabel")
 cfgTitle.Size = UDim2.new(0.92, 0, 0, 20); cfgTitle.Position = UDim2.new(0.04, 0, 0, 8); cfgTitle.BackgroundTransparency = 1
-cfgTitle.Font = Enum.Font.GothamBold; cfgTitle.TextSize = 11; cfgTitle.Text = "CONFIG SLOTS"; cfgTitle.TextColor3 = Color3.fromRGB(240, 240, 255)
+cfgTitle.Font = UI_FONT; cfgTitle.TextSize = 11; cfgTitle.Text = "CONFIG SLOTS"; cfgTitle.TextColor3 = Color3.fromRGB(240, 240, 255)
 cfgTitle.ZIndex = 2; cfgTitle.Parent = configPanel; table.insert(textSyncList, cfgTitle)
 
 local function styleBox(inst, strokeThickness)
-	Instance.new("UICorner", inst).CornerRadius = UDim.new(0, 6)
+	Instance.new("UICorner", inst).CornerRadius = UDim.new(0, 3)
 	local st = Instance.new("UIStroke"); st.Thickness = strokeThickness or 1; st.Color = THEME.stroke; st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	st.Parent = inst
 end
@@ -1310,7 +1323,7 @@ local function makeCfgButton(text, x, w, y)
 	local b = Instance.new("TextButton")
 	b.Size = UDim2.new(w, 0, 0, 24); b.Position = UDim2.new(x, 0, 0, y)
 	b.BackgroundColor3 = THEME.button; b.BackgroundTransparency = 0.1
-	b.TextColor3 = Color3.fromRGB(245, 245, 255); b.Text = text; b.TextSize = 10; b.Font = Enum.Font.GothamBold
+	b.TextColor3 = Color3.fromRGB(245, 245, 255); b.Text = text; b.TextSize = 11; b.Font = UI_FONT
 	b.AutoButtonColor = false; b.ZIndex = 2; b.Parent = configPanel
 	styleBox(b)
 	decorateButton(b)
@@ -1319,7 +1332,7 @@ end
 
 local statusLabel = Instance.new("TextLabel")
 statusLabel.Size = UDim2.new(0.92, 0, 0, 22); statusLabel.Position = UDim2.new(0.04, 0, 0, 36 + SLOT_COUNT * 30 + 4)
-statusLabel.BackgroundTransparency = 1; statusLabel.Font = Enum.Font.Gotham; statusLabel.TextSize = 9
+statusLabel.BackgroundTransparency = 1; statusLabel.Font = UI_FONT; statusLabel.TextSize = 9
 statusLabel.TextColor3 = Color3.fromRGB(150, 150, 170); statusLabel.TextWrapped = true
 statusLabel.Text = writefile and "Slots are saved to your executor's workspace folder." or "No file access: slots last until you leave the game."
 statusLabel.ZIndex = 2; statusLabel.Parent = configPanel
@@ -1363,7 +1376,7 @@ for i = 1, SLOT_COUNT do
 	local nameBox = Instance.new("TextBox")
 	nameBox.Size = UDim2.new(0.34, 0, 0, 24); nameBox.Position = UDim2.new(0.04, 0, 0, y)
 	nameBox.BackgroundColor3 = THEME.button; nameBox.BackgroundTransparency = 0.1
-	nameBox.Font = Enum.Font.GothamBold; nameBox.TextSize = 9.5; nameBox.ClearTextOnFocus = false
+	nameBox.Font = UI_FONT; nameBox.TextSize = 9.5; nameBox.ClearTextOnFocus = false
 	nameBox.PlaceholderText = "Slot " .. i; nameBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 120)
 	nameBox.Text = ""; nameBox.ZIndex = 2; nameBox.Parent = configPanel
 	styleBox(nameBox)
@@ -1423,9 +1436,9 @@ shared.configExpanded = false
 local closeCfgBtn = Instance.new("TextButton")
 closeCfgBtn.Name = "CloseConfig"; closeCfgBtn.Size = UDim2.new(0, 32, 0, 32); closeCfgBtn.Position = UDim2.new(0, -338, 0, 6)
 closeCfgBtn.BackgroundColor3 = Color3.fromRGB(12, 12, 20); closeCfgBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
-closeCfgBtn.Text = "[ - ]"; closeCfgBtn.Font = Enum.Font.GothamBold; closeCfgBtn.TextSize = 10.5
+closeCfgBtn.Text = "[ - ]"; closeCfgBtn.Font = UI_FONT; closeCfgBtn.TextSize = 10.5
 closeCfgBtn.AutoButtonColor = false; closeCfgBtn.ZIndex = 3; closeCfgBtn.Visible = false; closeCfgBtn.Parent = mainFrame
-Instance.new("UICorner", closeCfgBtn).CornerRadius = UDim.new(0, 5)
+Instance.new("UICorner", closeCfgBtn).CornerRadius = UDim.new(0, 3)
 local closeCfgStroke = Instance.new("UIStroke"); closeCfgStroke.Thickness = 1.2; closeCfgStroke.Color = Color3.fromRGB(255, 120, 120)
 closeCfgStroke.ZIndex = 3; closeCfgStroke.Parent = closeCfgBtn
 decorateButton(closeCfgBtn)
@@ -1460,7 +1473,6 @@ end)
 -- PART 11: TRIGGERBOT (fires automatically while an enemy is under the crosshair)
 -- ============================================================================
 do
-local GuiService = game:GetService("GuiService")
 local VIM = nil
 do
 	local ok, svc = pcall(function() return game:GetService("VirtualInputManager") end)
@@ -1505,118 +1517,134 @@ local function enemyInSight()
 	return modeNpcs()
 end
 
--- ---- "SET FIRE BUTTON": press it, then tap your game's fire button once (for games without a Tool-based weapon)
-shared.fireButton = nil
-shared.fireButtonPoint = nil
-local calibrating = false
+-- ---- CLICK POSITION: a draggable reticle you place over your game's fire button
+local marker = Instance.new("TextButton")
+marker.Name = "ClickMarker"; marker.Size = UDim2.new(0, 66, 0, 66); marker.AnchorPoint = Vector2.new(0.5, 0.5)
+marker.Position = UDim2.new(shared.clickPosX, 0, shared.clickPosY, 0)
+marker.BackgroundColor3 = Color3.new(1, 1, 1); marker.BackgroundTransparency = 0.88; marker.Text = ""
+marker.AutoButtonColor = false; marker.Visible = false; marker.ZIndex = 60; marker.Parent = screenGui
+Instance.new("UICorner", marker).CornerRadius = UDim.new(1, 0)
+table.insert(shared.accentFills, marker)
+local markerStroke = Instance.new("UIStroke"); markerStroke.Thickness = 2; markerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+markerStroke.Parent = marker; addFlowingBorder(markerStroke)
 
-linkInputTouch(fireSetBtn, function()
-	if calibrating then return end
-	calibrating = true
-	fireSetBtn.Text = "TAP YOUR FIRE BUTTON..."
-	task.delay(10, function()
-		if calibrating then calibrating = false; fireSetBtn.Text = "SET FIRE BUTTON" end
-	end)
-end)
+local function reticleBar(x, y, w, h)
+	local f = Instance.new("Frame")
+	f.AnchorPoint = Vector2.new(0.5, 0.5); f.Position = UDim2.new(0.5, x, 0.5, y); f.Size = UDim2.fromOffset(w, h)
+	f.BorderSizePixel = 0; f.BackgroundColor3 = Color3.new(1, 1, 1); f.ZIndex = 61; f.Active = false; f.Parent = marker
+	table.insert(shared.accentFills, f)
+end
+reticleBar(0, 0, 4, 4)
+reticleBar(0, -26, 2, 10); reticleBar(0, 26, 2, 10)
+reticleBar(-26, 0, 10, 2); reticleBar(26, 0, 10, 2)
 
-UserInputService.InputBegan:Connect(function(input)
-	if GEN ~= shared.__camlockGen or not calibrating then return end
+local markerHint = Instance.new("TextLabel")
+markerHint.Size = UDim2.new(0, 220, 0, 16); markerHint.AnchorPoint = Vector2.new(0.5, 0); markerHint.Position = UDim2.new(0.5, 0, 1, 8)
+markerHint.BackgroundTransparency = 1; markerHint.Font = UI_FONT; markerHint.TextSize = 12; markerHint.TextColor3 = Color3.new(1, 1, 1)
+markerHint.TextStrokeTransparency = 0.4; markerHint.Text = "DRAG ONTO YOUR FIRE BUTTON"; markerHint.ZIndex = 61; markerHint.Parent = marker
+table.insert(textSyncList, markerHint)
+
+local dragInput, dragStart, markerStart = nil, nil, nil
+marker.InputBegan:Connect(function(input)
 	local t = input.UserInputType
-	if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
-	local pos = input.Position
-
-	-- ignore taps on this script's own GUI
-	local onOwnGui = false
-	pcall(function()
-		for _, obj in ipairs(CoreGui:GetGuiObjectsAtPosition(pos.X, pos.Y)) do
-			if obj:IsDescendantOf(screenGui) then onOwnGui = true break end
-		end
-	end)
-	if onOwnGui then return end
-
-	local found
-	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
-	if playerGui then
-		pcall(function()
-			for _, obj in ipairs(playerGui:GetGuiObjectsAtPosition(pos.X, pos.Y)) do
-				if obj:IsA("GuiButton") then found = obj break end
-			end
-		end)
+	if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+		dragInput = input; dragStart = input.Position; markerStart = marker.Position
 	end
-	shared.fireButton = found
-	shared.fireButtonPoint = Vector2.new(pos.X, pos.Y)
-	fireSetBtn.TextColor3 = Color3.fromRGB(245, 245, 255)
-	calibrating = false
-	fireSetBtn.Text = found and ("FIRE: " .. found.Name:sub(1, 14):upper()) or "FIRE POINT SET"
-	task.delay(2.5, function() if not calibrating then fireSetBtn.Text = "SET FIRE BUTTON" end end)
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if GEN ~= shared.__camlockGen or not dragInput then return end
+	if input == dragInput or (dragInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
+		local d = input.Position - dragStart
+		marker.Position = UDim2.new(markerStart.X.Scale, markerStart.X.Offset + d.X, markerStart.Y.Scale, markerStart.Y.Offset + d.Y)
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if input == dragInput then dragInput = nil end
 end)
 
-local function firePoint()
-	local btn = shared.fireButton
-	local pos
-	if btn and btn.Parent then
-		pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
-	elseif shared.fireButtonPoint then
-		pos = shared.fireButtonPoint
-	else
-		return nil
-	end
-	local gui = btn and btn.Parent and btn:FindFirstAncestorOfClass("ScreenGui")
-	if not (gui and gui.IgnoreGuiInset) then pos = pos + GuiService:GetGuiInset() end
-	return pos
+local TOUCH_ID = 7
+-- screen position the trigger clicks at (the gui uses IgnoreGuiInset, so its coordinates are real screen coordinates)
+local function clickPoint()
+	if not shared.clickPosSet then return nil end
+	local size = screenGui.AbsoluteSize
+	return Vector2.new(shared.clickPosX * size.X, shared.clickPosY * size.Y)
 end
 
+local function sendClick(pos, down)
+	if not VIM then return false end
+	if isTouchOnly() then
+		VIM:SendTouchEvent(TOUCH_ID, down and Enum.UserInputState.Begin.Value or Enum.UserInputState.End.Value, pos.X, pos.Y)
+	else
+		VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, down, game, 0)
+	end
+	return true
+end
+
+local settingPosition = false
+local function resetSetText(delaySeconds)
+	task.delay(delaySeconds, function()
+		if not settingPosition then fireSetBtn.Text = "SET CLICK POSITION"; fireSetBtn.TextColor3 = Color3.fromRGB(245, 245, 255) end
+	end)
+end
+
+linkInputTouch(fireSetBtn, function()
+	if not settingPosition then
+		settingPosition = true
+		marker.Position = UDim2.new(shared.clickPosX, 0, shared.clickPosY, 0)
+		marker.Visible = true
+		fireSetBtn.Text = "CONFIRM POSITION"; fireSetBtn.TextColor3 = Color3.fromRGB(255, 220, 90)
+		return
+	end
+	settingPosition = false
+	local size = screenGui.AbsoluteSize
+	local center = marker.AbsolutePosition + marker.AbsoluteSize / 2
+	shared.clickPosX = math.clamp(center.X / size.X, 0, 1); shared.clickPosY = math.clamp(center.Y / size.Y, 0, 1)
+	shared.clickPosSet = true
+	marker.Visible = false
+	if VIM then
+		fireSetBtn.Text = "CLICK POSITION SET"; fireSetBtn.TextColor3 = THEME.on
+		-- one test tap so you can see straight away whether your fire button reacts
+		task.spawn(function()
+			local pos = clickPoint()
+			task.wait(0.2)
+			pcall(sendClick, pos, true); task.wait(0.1); pcall(sendClick, pos, false)
+		end)
+	else
+		fireSetBtn.Text = "NO INPUT API"; fireSetBtn.TextColor3 = Color3.fromRGB(255, 200, 60)
+	end
+	resetSetText(2.5)
+end)
+
 -- ---- firing: a short press / release pulse, so both semi-auto and automatic weapons work
-local TOUCH_ID = 7
-local heldKind, heldTool = nil, nil
+local heldKind, heldTool, heldPos = nil, nil, nil
 local pressTime, releaseTime = 0, 0
 
 local function triggerPress()
+	local pos = clickPoint()
+	if pos and VIM then
+		if sendClick(pos, true) then heldPos = pos; return "click" end
+	end
 	local char = localPlayer.Character
 	local tool = char and char:FindFirstChildOfClass("Tool")
 	if tool then
 		tool:Activate(); heldTool = tool
 		return "tool"
 	end
-	if isTouchOnly() then
-		local pos = firePoint()
-		if pos and VIM then
-			VIM:SendTouchEvent(TOUCH_ID, Enum.UserInputState.Begin.Value, pos.X, pos.Y)
-			return "touch"
-		end
-		local btn = shared.fireButton
-		if btn and btn.Parent and firesignal then
-			firesignal(btn.MouseButton1Down)
-			return "signal"
-		end
-		return nil
-	end
-	if mouse1press then mouse1press() return "mouse" end
-	if VIM then
-		local p = triggerScreenPoint()
-		VIM:SendMouseButtonEvent(p.X, p.Y, 0, true, game, 0)
-		return "vim"
-	end
+	if not isTouchOnly() and mouse1press then mouse1press() return "mouse" end
 	return nil
 end
 
 local function triggerRelease()
 	local kind = heldKind
 	heldKind = nil
-	if kind == "tool" then
+	if kind == "click" then
+		if heldPos then sendClick(heldPos, false) end
+		heldPos = nil
+	elseif kind == "tool" then
 		if heldTool then heldTool:Deactivate() end
 		heldTool = nil
-	elseif kind == "touch" then
-		local pos = firePoint()
-		if pos and VIM then VIM:SendTouchEvent(TOUCH_ID, Enum.UserInputState.End.Value, pos.X, pos.Y) end
-	elseif kind == "signal" then
-		local btn = shared.fireButton
-		if btn and firesignal then firesignal(btn.MouseButton1Up); firesignal(btn.MouseButton1Click) end
 	elseif kind == "mouse" then
 		mouse1release()
-	elseif kind == "vim" and VIM then
-		local p = triggerScreenPoint()
-		VIM:SendMouseButtonEvent(p.X, p.Y, 0, false, game, 0)
 	end
 end
 shared.triggerRelease = function() pcall(triggerRelease) end
@@ -1638,8 +1666,8 @@ RunService.RenderStepped:Connect(function()
 					heldKind = kind; pressTime = now
 				elseif not warnedNoFire then
 					warnedNoFire = true
-					fireSetBtn.TextColor3 = Color3.fromRGB(255, 200, 60) -- hint: set a fire button
-					warn("[Camlock Triggerbot] Nothing to fire with. Equip a tool, or press SET FIRE BUTTON and tap your game's fire button.")
+					fireSetBtn.TextColor3 = Color3.fromRGB(255, 200, 60) -- hint: set a click position
+					warn("[Camlock Triggerbot] Nothing to fire with. Use SET CLICK POSITION, or equip a tool.")
 				end
 			end
 		elseif now - pressTime >= 0.05 then
@@ -1654,20 +1682,23 @@ bindAction(triggerbotBtn, triggerbotEmu, function()
 	shared.triggerbotEnabled = not shared.triggerbotEnabled
 	if not shared.triggerbotEnabled and heldKind then shared.triggerRelease() end
 end)
-
 end -- triggerbot
 
 -- ============================================================================
--- PART 10: SHINE (diagonal light sweep across the whole GUI)
+-- PART 10: FX (shine sweep, scanline and corner brackets, all following the rainbow)
 -- ============================================================================
 do
 local SHINE_PERIOD, SHINE_DURATION, SHINE_OPACITY = 3, 0.9, 0.5
-local shineLayers = {}
+local SCAN_PERIOD = 4.5
+local fxLayers = {}
 
-local function addShine(target)
+local function addFX(target, decorated)
+	local layer = {target = target}
+
 	local clip = Instance.new("Frame")
-	clip.Name = "ShineClip"; clip.BackgroundTransparency = 1; clip.ClipsDescendants = true; clip.Active = false
+	clip.Name = "FXClip"; clip.BackgroundTransparency = 1; clip.ClipsDescendants = true; clip.Active = false
 	clip.ZIndex = 50; clip.Visible = false; clip.Parent = mainFrame
+
 	local band = Instance.new("Frame")
 	band.Name = "ShineBand"; band.BackgroundColor3 = Color3.new(1, 1, 1); band.BorderSizePixel = 0; band.Active = false
 	band.Size = UDim2.new(0.3, 0, 2, 0); band.AnchorPoint = Vector2.new(0.5, 0.5); band.Rotation = 20; band.ZIndex = 50; band.Parent = clip
@@ -1676,29 +1707,68 @@ local function addShine(target)
 		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 1 - SHINE_OPACITY), NumberSequenceKeypoint.new(1, 1),
 	})
 	fade.Parent = band
-	table.insert(shineLayers, {target = target, clip = clip, band = band})
+	layer.clip, layer.band = clip, band
+
+	if decorated then
+		local scan = Instance.new("Frame")
+		scan.Name = "ScanLine"; scan.Size = UDim2.new(1, 0, 0, 2); scan.BorderSizePixel = 0; scan.Active = false
+		scan.BackgroundColor3 = Color3.new(1, 1, 1); scan.ZIndex = 49; scan.Parent = clip
+		local scanFade = Instance.new("UIGradient")
+		scanFade.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.7), NumberSequenceKeypoint.new(1, 1),
+		})
+		scanFade.Parent = scan
+		table.insert(shared.accentFills, scan)
+		layer.scan = scan
+
+		local deco = Instance.new("Frame")
+		deco.Name = "Brackets"; deco.BackgroundTransparency = 1; deco.Active = false; deco.Visible = false; deco.ZIndex = 49; deco.Parent = mainFrame
+		local function bracketBar(ax, ay, w, h)
+			local f = Instance.new("Frame")
+			f.AnchorPoint = Vector2.new(ax, ay)
+			f.Position = UDim2.new(ax, ax == 0 and -3 or 3, ay, ay == 0 and -3 or 3)
+			f.Size = UDim2.fromOffset(w, h); f.BorderSizePixel = 0; f.BackgroundColor3 = Color3.new(1, 1, 1)
+			f.ZIndex = 49; f.Active = false; f.Parent = deco
+			table.insert(shared.accentFills, f)
+		end
+		for _, corner in ipairs({{0, 0}, {1, 0}, {0, 1}, {1, 1}}) do
+			bracketBar(corner[1], corner[2], 16, 2)
+			bracketBar(corner[1], corner[2], 2, 16)
+		end
+		layer.deco = deco
+	end
+	table.insert(fxLayers, layer)
 end
 
-addShine(hudBackground); addShine(extrasScrollPanel); addShine(configPanel); addShine(extendBtn); addShine(configBtn)
+addFX(hudBackground, true); addFX(extrasScrollPanel, true); addFX(configPanel, true)
+addFX(extendBtn, false); addFX(configBtn, false)
 
-local shineEpoch = tick()
+local fxEpoch = tick()
 RunService.RenderStepped:Connect(function()
 	if GEN ~= shared.__camlockGen then return end
-	local t = (tick() - shineEpoch) % SHINE_PERIOD
-	local active = t < SHINE_DURATION
-	local p = active and (t / SHINE_DURATION) or 0
+	local now = tick()
+	local t = (now - fxEpoch) % SHINE_PERIOD
+	local shineActive = t < SHINE_DURATION
+	local p = shineActive and (t / SHINE_DURATION) or 0
 	p = p * p * (3 - 2 * p) -- ease in/out
+	local scanY = ((now - fxEpoch) % SCAN_PERIOD) / SCAN_PERIOD
 	local origin = mainFrame.AbsolutePosition
-	for _, layer in ipairs(shineLayers) do
+	for _, layer in ipairs(fxLayers) do
 		local target = layer.target
-		if active and target.Visible and target.AbsoluteSize.X > 0 then
+		local shown = target.Visible and target.AbsoluteSize.X > 0
+		if shown then
 			local pos, size = target.AbsolutePosition, target.AbsoluteSize
-			layer.clip.Position = UDim2.fromOffset(pos.X - origin.X, pos.Y - origin.Y)
-			layer.clip.Size = UDim2.fromOffset(size.X, size.Y)
+			local offset = UDim2.fromOffset(pos.X - origin.X, pos.Y - origin.Y)
+			local dims = UDim2.fromOffset(size.X, size.Y)
+			layer.clip.Position = offset; layer.clip.Size = dims
+			layer.clip.Visible = shineActive or layer.scan ~= nil
+			layer.band.Visible = shineActive
 			layer.band.Position = UDim2.new(-0.3 + p * 1.6, 0, 0.5, 0)
-			layer.clip.Visible = true
+			if layer.scan then layer.scan.Position = UDim2.new(0, 0, scanY, 0) end
+			if layer.deco then layer.deco.Position = offset; layer.deco.Size = dims; layer.deco.Visible = true end
 		else
 			layer.clip.Visible = false
+			if layer.deco then layer.deco.Visible = false end
 		end
 	end
 end)
@@ -1735,4 +1805,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v3.9 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v4.0 loaded. RightShift = hide/show menu.")
