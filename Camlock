@@ -68,7 +68,7 @@ shared.walkSpeedValue = 16.0
 shared.MAX_WALKSPEED_LIMIT = 150.0
 shared.jumpPowerValue = 50.0
 shared.MAX_JUMPPOWER_LIMIT = 300.0
-shared.bodyRotationSpeed = 0.15
+shared.bodyRotationSpeed = 0.35
 
 shared.locked = false; shared.autolockEnabled = false
 shared.triggerbotEnabled = false
@@ -738,7 +738,7 @@ local headerTitle = Instance.new("TextLabel")
 headerTitle.Name = "HeaderTitle"; headerTitle.Size = UDim2.new(1, -38, 0, 20); headerTitle.Position = UDim2.new(0, 28, 0, 8)
 headerTitle.BackgroundTransparency = 1; headerTitle.Font = TITLE_FONT; headerTitle.TextSize = 11; headerTitle.TextScaled = true
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left; headerTitle.TextColor3 = Color3.new(1, 1, 1)
-headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.0"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
+headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.1"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
 local titleSizeLimit = Instance.new("UITextSizeConstraint"); titleSizeLimit.MaxTextSize = 11; titleSizeLimit.MinTextSize = 6; titleSizeLimit.Parent = headerTitle
 local titleGradient = Instance.new("UIGradient"); titleGradient.Color = rainbowSequence(); titleGradient.Parent = headerTitle
 table.insert(shared.flowGradients, titleGradient)
@@ -1078,6 +1078,23 @@ RunService.PreSimulation:Connect(function()
 	end
 end)
 
+-- While body-locking, the Humanoid's own auto-rotation fights our rotation and makes the character spin
+local autoRotateHum = nil
+local function setAutoRotateDisabled(disabled)
+	if disabled then
+		local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum and autoRotateHum ~= hum then
+			if autoRotateHum then pcall(function() autoRotateHum.AutoRotate = true end) end
+			autoRotateHum = hum
+			hum.AutoRotate = false
+		end
+	elseif autoRotateHum then
+		pcall(function() autoRotateHum.AutoRotate = true end)
+		autoRotateHum = nil
+	end
+end
+shared.releaseAutoRotate = function() setAutoRotateDisabled(false) end
+
 RunService:BindToRenderStep("QuantumCamlockLock", Enum.RenderPriority.Camera.Value + 1, function()
 	if GEN ~= shared.__camlockGen then return end
 	if workspace.CurrentCamera then camera = workspace.CurrentCamera end
@@ -1090,14 +1107,45 @@ RunService:BindToRenderStep("QuantumCamlockLock", Enum.RenderPriority.Camera.Val
 		if shared.PREDICTION_VALUE > 0.01 and char:FindFirstChild("HumanoidRootPart") then
 			pos = pos + (char.HumanoidRootPart.Velocity * ((camera.CFrame.Position - pos).Magnitude / 1000) * shared.PREDICTION_VALUE)
 		end
-		local targetCFrame = CFrame.new(camera.CFrame.Position, pos); local localChar = localPlayer.Character
+		if pos.X ~= pos.X or pos.Y ~= pos.Y or pos.Z ~= pos.Z then return end -- NaN position, skip this frame
+
+		-- build the aim rotation safely: CFrame.new(from, to) spins wildly when the target is on top of the
+		-- camera or straight above / below it
+		local camPos = camera.CFrame.Position
+		local toTarget = pos - camPos
+		local targetCFrame
+		if toTarget.Magnitude < 0.5 then
+			targetCFrame = camera.CFrame
+		elseif math.abs(toTarget.Unit.Y) > 0.985 then
+			local look = toTarget.Unit
+			local right = camera.CFrame.RightVector
+			right = right - look * right:Dot(look)
+			if right.Magnitude < 0.01 then
+				targetCFrame = camera.CFrame
+			else
+				right = right.Unit
+				targetCFrame = CFrame.fromMatrix(camPos, right, (-look):Cross(right), -look)
+			end
+		else
+			targetCFrame = CFrame.lookAt(camPos, pos)
+		end
+		local localChar = localPlayer.Character
 		if shared.lockModalityMode == "CAMERA ONLY" or shared.lockModalityMode == "BOTH ACTIVE" then
 			camera.CFrame = shared.SMOOTHNESS_VALUE <= 0.01 and targetCFrame or camera.CFrame:Lerp(targetCFrame, math.clamp(1 - (shared.SMOOTHNESS_VALUE * 0.92), 0.01, 1))
 		end
-		if (shared.lockModalityMode == "BODY ONLY" or shared.lockModalityMode == "BOTH ACTIVE") and localChar and localChar.PrimaryPart then
-			localChar:SetPrimaryPartCFrame(CFrame.new(localChar.PrimaryPart.Position, Vector3.new(pos.X, localChar.PrimaryPart.Position.Y, pos.Z)))
+		local bodyMode = shared.lockModalityMode == "BODY ONLY" or shared.lockModalityMode == "BOTH ACTIVE"
+		setAutoRotateDisabled(bodyMode)
+		local root = localChar and (localChar:FindFirstChild("HumanoidRootPart") or localChar.PrimaryPart)
+		if bodyMode and root then
+			local rootPos = root.Position
+			local flat = Vector3.new(pos.X - rootPos.X, 0, pos.Z - rootPos.Z)
+			-- almost straight above / below there is no valid facing direction, so keep the current one
+			if flat.Magnitude > 1.5 then
+				root.CFrame = root.CFrame:Lerp(CFrame.lookAt(rootPos, rootPos + flat), math.clamp(shared.bodyRotationSpeed, 0.05, 1))
+			end
 		end
 	else
+		setAutoRotateDisabled(false)
 		if shared.locked then shared.locked = false; shared.target = nil end
 		if shared.autolockEnabled and not shared.autolockCooldownActive then
 			local t = shared.getClosestTarget(); if t then shared.target = t; shared.locked = true end
@@ -1470,7 +1518,7 @@ linkInputTouch(closeCfgBtn, function()
 end)
 
 -- ============================================================================
--- PART 11: TRIGGERBOT (fires automatically while an enemy is under the crosshair)
+-- PART 11: TRIGGERBOT (fires automatically while an enemy is inside the FOV, without locking on)
 -- ============================================================================
 do
 local VIM = nil
@@ -1482,39 +1530,10 @@ end
 -- a touch device has no mouse. On those we must NEVER use mouse functions: they make Roblox switch to PC mode.
 local function isTouchOnly() return UserInputService.TouchEnabled and not UserInputService.MouseEnabled end
 
--- where the "crosshair" is: screen centre on touch devices / locked-mouse games, otherwise the mouse cursor
-local function triggerScreenPoint()
-	if isTouchOnly() or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
-		return camera.ViewportSize / 2
-	end
-	return UserInputService:GetMouseLocation()
-end
-
+-- Detection works like AUTOLOCK: any valid enemy inside the FOV circle (respecting the mode, team check,
+-- friend check and wall check settings). Unlike autolock it never locks on or moves the camera, it only fires.
 local function enemyInSight()
-	local point = triggerScreenPoint()
-	local ray = camera:ViewportPointToRay(point.X, point.Y)
-	-- the ray stops at the first thing it hits, so an enemy behind a wall is not "in sight"
-	local result = workspace:Raycast(ray.Origin, ray.Direction * 2000, shared.wallCheckParams)
-	if not result or not result.Instance then return false end
-
-	local model = result.Instance
-	while model and model ~= workspace do
-		if model:IsA("Model") and model:FindFirstChildOfClass("Humanoid") then break end
-		model = model.Parent
-	end
-	if not model or model == workspace or model == localPlayer.Character then return false end
-
-	local hum = model:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.Health <= 0 then return false end
-
-	local owner = Players:GetPlayerFromCharacter(model)
-	if owner then
-		if not modePlayers() then return false end
-		if shared.friendCheckEnabled and shared.isFriend(owner) then return false end
-		if isTeammate(model) then return false end
-		return true
-	end
-	return modeNpcs()
+	return shared.getClosestTarget() ~= nil
 end
 
 -- ---- CLICK POSITION: a draggable reticle you place over your game's fire button
@@ -1778,6 +1797,7 @@ function shared.unload()
 	saveConfig()
 	shared.__camlockGen = (shared.__camlockGen or 0) + 1 -- turns every loop/handler of this run into a no-op
 	shared.locked = false; shared.target = nil; shared.hitboxExpanded = false
+	if shared.releaseAutoRotate then shared.releaseAutoRotate() end
 	if shared.triggerRelease then shared.triggerRelease() end
 	shared.revertAllHitboxes()
 	shared.clearTargetEsp()
@@ -1805,4 +1825,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v4.0 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v4.1 loaded. RightShift = hide/show menu.")
