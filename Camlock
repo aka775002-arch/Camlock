@@ -105,50 +105,13 @@ local textSyncList = {}
 local colorManagedButtons = {}
 local customKeybindRegistry = {}
 
--- Settings persistence (only works on executors that provide readfile/writefile)
+-- The settings a config slot stores (slots are saved and loaded manually from the config panel)
 local HttpService = game:GetService("HttpService")
-local CONFIG_FILE = "QuantumCamlockConfig.json"
 local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitboxSizeValue", "ESP_TRANSPARENCY", "ESP_MAX_DISTANCE",
 	"crosshairEnabled", "fovEnabled", "espMasterEnabled", "wallEspEnabled", "wallCheckEnabled", "teamCheckEnabled",
 	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex",
 	"hitboxExpanded", "autolockEnabled", "modifiersActive", "walkSpeedValue", "jumpPowerValue", "triggerbotEnabled",
 	"clickPosX", "clickPosY", "clickPosSet"}
-local pendingKeybinds, lastSavedConfig = nil, nil
-
-local function saveConfig()
-	if not writefile then return end
-	local data, keys = {}, {}
-	for _, k in ipairs(SAVED_KEYS) do data[k] = shared[k] end
-	for btnName, code in pairs(customKeybindRegistry) do keys[btnName] = code.Name end
-	data.__keybinds = keys
-	local ok, encoded = pcall(function() return HttpService:JSONEncode(data) end)
-	if not ok or encoded == lastSavedConfig then return end -- nothing changed
-	if pcall(function() writefile(CONFIG_FILE, encoded) end) then lastSavedConfig = encoded end
-end
-
-local function loadConfig()
-	if not (isfile and readfile and isfile(CONFIG_FILE)) then return end
-	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(CONFIG_FILE)) end)
-	if not ok or type(data) ~= "table" then return end
-	for _, k in ipairs(SAVED_KEYS) do
-		if data[k] ~= nil and type(data[k]) == type(shared[k]) then shared[k] = data[k] end
-	end
-	shared.FOV_RADIUS = math.clamp(shared.FOV_RADIUS, shared.MIN_FOV_LIMIT, shared.MAX_FOV_LIMIT)
-	shared.SMOOTHNESS_VALUE = math.clamp(shared.SMOOTHNESS_VALUE, 0, shared.MAX_SMOOTHNESS_LIMIT)
-	shared.PREDICTION_VALUE = math.clamp(shared.PREDICTION_VALUE, 0, shared.MAX_PREDICTION_LIMIT)
-	shared.hitboxSizeValue = math.clamp(shared.hitboxSizeValue, shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT)
-	shared.ESP_TRANSPARENCY = math.clamp(shared.ESP_TRANSPARENCY, 0, 1)
-	shared.ESP_MAX_DISTANCE = math.clamp(shared.ESP_MAX_DISTANCE, 50, 10000)
-	shared.walkSpeedValue = math.clamp(shared.walkSpeedValue, 16, shared.MAX_WALKSPEED_LIMIT)
-	shared.jumpPowerValue = math.clamp(shared.jumpPowerValue, 50, shared.MAX_JUMPPOWER_LIMIT)
-	if not table.find(shared.targetModeList, shared.targetMode) then shared.targetMode = "Players" end
-	shared.lockModalityIndex = math.clamp(math.floor(shared.lockModalityIndex), 1, #shared.lockModalityList)
-	shared.targetPartIndex = math.clamp(math.floor(shared.targetPartIndex), 1, #shared.targetPartList)
-	shared.lockModalityMode = shared.lockModalityList[shared.lockModalityIndex]
-	shared.targetPartName = shared.targetPartList[shared.targetPartIndex]
-	if type(data.__keybinds) == "table" then pendingKeybinds = data.__keybinds end
-end
-loadConfig()
 
 function shared.isWallBetween(part)
 	local res = workspace:Raycast(camera.CFrame.Position, part.Position - camera.CFrame.Position, shared.wallCheckParams)
@@ -299,6 +262,19 @@ local function isTeammate(char)
 	return false
 end
 
+-- Health > 0 is not enough: many games leave a dying character in the world (ragdoll / death animation)
+-- and some never bring Health to exactly 0, so also check the Dead state and that it is still in the world.
+local function isCharAlive(char)
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
+	if hum:GetState() == Enum.HumanoidStateType.Dead then return false end
+	if not char:IsDescendantOf(workspace) then return false end
+	for name, value in pairs(char:GetAttributes()) do
+		if (name == "Dead" or name == "IsDead" or name == "Died") and value == true then return false end
+	end
+	return true
+end
+
 function shared.applyHitboxExpansion(char)
 	if not char or char == localPlayer.Character then return end
 
@@ -394,7 +370,7 @@ function shared.getClosestTarget(ignoreFov)
 		if not char or char == localChar then return end
 		local part = shared.resolveTargetPart(char)
 		local hum = char:FindFirstChildOfClass("Humanoid")
-		if part and hum and hum.Health > 0 then
+		if part and hum and isCharAlive(char) then
 			if pObj then
 				if shared.friendCheckEnabled and shared.isFriend(pObj) then return end
 				if isTeammate(char) then return end
@@ -452,10 +428,7 @@ local function getEquippedWeapon(char)
 	return "UNARMED"
 end
 
-local function isAliveChar(char)
-	local h = char and char:FindFirstChildOfClass("Humanoid")
-	return h ~= nil and h.Health > 0
-end
+local function isAliveChar(char) return isCharAlive(char) end
 
 -- not every character has a HumanoidRootPart (custom rigs), so fall back to other parts
 local function getCharRoot(char)
@@ -738,7 +711,7 @@ local headerTitle = Instance.new("TextLabel")
 headerTitle.Name = "HeaderTitle"; headerTitle.Size = UDim2.new(1, -38, 0, 20); headerTitle.Position = UDim2.new(0, 28, 0, 8)
 headerTitle.BackgroundTransparency = 1; headerTitle.Font = TITLE_FONT; headerTitle.TextSize = 11; headerTitle.TextScaled = true
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left; headerTitle.TextColor3 = Color3.new(1, 1, 1)
-headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.1"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
+headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.4"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
 local titleSizeLimit = Instance.new("UITextSizeConstraint"); titleSizeLimit.MaxTextSize = 11; titleSizeLimit.MinTextSize = 6; titleSizeLimit.Parent = headerTitle
 local titleGradient = Instance.new("UIGradient"); titleGradient.Color = rainbowSequence(); titleGradient.Parent = headerTitle
 table.insert(shared.flowGradients, titleGradient)
@@ -1099,13 +1072,15 @@ RunService:BindToRenderStep("QuantumCamlockLock", Enum.RenderPriority.Camera.Val
 	if GEN ~= shared.__camlockGen then return end
 	if workspace.CurrentCamera then camera = workspace.CurrentCamera end
 	local char = shared.target and shared.target.Parent
-	local isAlive = char and char:FindFirstChildOfClass("Humanoid") and char:FindFirstChildOfClass("Humanoid").Health > 0
+	local isAlive = isCharAlive(char)
 	if shared.locked and isAlive and not (shared.wallCheckEnabled and shared.isWallBetween(shared.target)) and not isTeammate(char) then
 		local resolved = shared.resolveTargetPart(char)
 		if resolved and resolved ~= shared.target then shared.target = resolved end
 		local pos = shared.target.Position
 		if shared.PREDICTION_VALUE > 0.01 and char:FindFirstChild("HumanoidRootPart") then
-			pos = pos + (char.HumanoidRootPart.Velocity * ((camera.CFrame.Position - pos).Magnitude / 1000) * shared.PREDICTION_VALUE)
+			local lead = char.HumanoidRootPart.Velocity * ((camera.CFrame.Position - pos).Magnitude / 1000) * shared.PREDICTION_VALUE
+			if lead.Magnitude > 12 then lead = lead.Unit * 12 end -- a flung / ragdolling body must not drag the camera away
+			if lead.Magnitude == lead.Magnitude then pos = pos + lead end
 		end
 		if pos.X ~= pos.X or pos.Y ~= pos.Y or pos.Z ~= pos.Z then return end -- NaN position, skip this frame
 
@@ -1468,17 +1443,6 @@ end
 readSlotsFile()
 for i = 1, SLOT_COUNT do refreshRow(i) end
 
--- restore keybinds saved by the automatic config
-if pendingKeybinds then
-	for btnName, keyName in pairs(pendingKeybinds) do
-		local box = shared.keybindBoxes[btnName]
-		if box and type(keyName) == "string" then
-			local ok, code = pcall(function() return Enum.KeyCode[keyName] end)
-			if ok and code then customKeybindRegistry[btnName] = code; box.Text = code.Name end
-		end
-	end
-end
-
 -- open / close, mirrors the extras panel
 shared.configExpanded = false
 local closeCfgBtn = Instance.new("TextButton")
@@ -1599,10 +1563,30 @@ local function sendClick(pos, down)
 	return true
 end
 
+-- The menu lives in its own layer above the game, so a tap over it would hit OUR buttons instead of the
+-- game's (toggling locks, dragging the HUD, ...). Never tap where the menu is showing.
+local menuParts = {hudBackground, extrasScrollPanel, configPanel, extendBtn, configBtn, closeExtrasWrap, closeCfgBtn}
+local function overlapsMenu(pos)
+	if not mainFrame.Visible then return false end
+	for _, gui in ipairs(menuParts) do
+		if gui.Visible then
+			local a, size = gui.AbsolutePosition, gui.AbsoluteSize
+			if pos.X >= a.X - 4 and pos.X <= a.X + size.X + 4 and pos.Y >= a.Y - 4 and pos.Y <= a.Y + size.Y + 4 then return true end
+		end
+	end
+	return false
+end
+
 local settingPosition = false
-local function resetSetText(delaySeconds)
-	task.delay(delaySeconds, function()
-		if not settingPosition then fireSetBtn.Text = "SET CLICK POSITION"; fireSetBtn.TextColor3 = Color3.fromRGB(245, 245, 255) end
+local flashToken = 0
+local function flashSetText(text, color, seconds)
+	flashToken += 1
+	local mine = flashToken
+	fireSetBtn.Text = text; fireSetBtn.TextColor3 = color
+	task.delay(seconds, function()
+		if mine == flashToken and not settingPosition then
+			fireSetBtn.Text = "SET CLICK POSITION"; fireSetBtn.TextColor3 = Color3.fromRGB(245, 245, 255)
+		end
 	end)
 end
 
@@ -1620,28 +1604,41 @@ linkInputTouch(fireSetBtn, function()
 	shared.clickPosX = math.clamp(center.X / size.X, 0, 1); shared.clickPosY = math.clamp(center.Y / size.Y, 0, 1)
 	shared.clickPosSet = true
 	marker.Visible = false
-	if VIM then
-		fireSetBtn.Text = "CLICK POSITION SET"; fireSetBtn.TextColor3 = THEME.on
+	local pos = clickPoint()
+	if not VIM then
+		flashSetText("NO INPUT API", Color3.fromRGB(255, 200, 60), 3)
+	elseif overlapsMenu(pos) then
+		flashSetText("MOVE MENU OFF THE BUTTON", Color3.fromRGB(255, 200, 60), 4)
+	else
+		flashSetText("CLICK POSITION SET", THEME.on, 2.5)
 		-- one test tap so you can see straight away whether your fire button reacts
 		task.spawn(function()
-			local pos = clickPoint()
 			task.wait(0.2)
 			pcall(sendClick, pos, true); task.wait(0.1); pcall(sendClick, pos, false)
 		end)
-	else
-		fireSetBtn.Text = "NO INPUT API"; fireSetBtn.TextColor3 = Color3.fromRGB(255, 200, 60)
 	end
-	resetSetText(2.5)
 end)
 
 -- ---- firing: a short press / release pulse, so both semi-auto and automatic weapons work
 local heldKind, heldTool, heldPos = nil, nil, nil
+local blockedByMenu, lastBlockedFlash = false, 0
 local pressTime, releaseTime = 0, 0
 
 local function triggerPress()
 	local pos = clickPoint()
+	blockedByMenu = false
 	if pos and VIM then
-		if sendClick(pos, true) then heldPos = pos; return "click" end
+		if overlapsMenu(pos) then
+			blockedByMenu = true
+			if tick() - lastBlockedFlash > 3 then
+				lastBlockedFlash = tick()
+				flashSetText("MENU COVERS FIRE BUTTON", Color3.fromRGB(255, 200, 60), 3)
+				warn("[Camlock Triggerbot] The menu is covering your click position, so the tap would hit the menu. Move or hide the menu.")
+			end
+		elseif sendClick(pos, true) then
+			heldPos = pos
+			return "click"
+		end
 	end
 	local char = localPlayer.Character
 	local tool = char and char:FindFirstChildOfClass("Tool")
@@ -1683,7 +1680,7 @@ RunService.RenderStepped:Connect(function()
 				local ok, kind = pcall(triggerPress)
 				if ok and kind then
 					heldKind = kind; pressTime = now
-				elseif not warnedNoFire then
+				elseif not warnedNoFire and not blockedByMenu then
 					warnedNoFire = true
 					fireSetBtn.TextColor3 = Color3.fromRGB(255, 200, 60) -- hint: set a click position
 					warn("[Camlock Triggerbot] Nothing to fire with. Use SET CLICK POSITION, or equip a tool.")
@@ -1794,7 +1791,6 @@ end)
 end -- shine
 
 function shared.unload()
-	saveConfig()
 	shared.__camlockGen = (shared.__camlockGen or 0) + 1 -- turns every loop/handler of this run into a no-op
 	shared.locked = false; shared.target = nil; shared.hitboxExpanded = false
 	if shared.releaseAutoRotate then shared.releaseAutoRotate() end
@@ -1812,17 +1808,10 @@ end
 bindAction(unloadBtn, unloadEmu, function() shared.unload() end)
 
 task.spawn(function()
-	while task.wait(2) do
-		if GEN ~= shared.__camlockGen then break end
-		saveConfig()
-	end
-end)
-
-task.spawn(function()
 	while task.wait(0.5) do
 		if GEN ~= shared.__camlockGen then break end
 		if localPlayer.Character then shared.wallCheckParams.FilterDescendantsInstances = {localPlayer.Character, camera} end
 	end
 end)
 
-print("[Master Core] Camlock v4.1 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v4.4 loaded. RightShift = hide/show menu.")
