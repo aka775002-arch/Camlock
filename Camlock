@@ -360,7 +360,7 @@ function shared.refreshHitboxState()
 	end
 end
 
-function shared.getClosestTarget(ignoreFov)
+function shared.getClosestTarget(ignoreFov, forceVisible)
 	local localChar = localPlayer.Character
 	if not localChar or not localChar:FindFirstChild("HumanoidRootPart") then return nil end
 	local closestTarget, shortestDistance = nil, math.huge
@@ -382,7 +382,7 @@ function shared.getClosestTarget(ignoreFov)
 				if ignoreFov or fovCheck then
 					local dist = (part.Position - localChar.HumanoidRootPart.Position).Magnitude
 					if dist < shortestDistance then
-						if shared.wallCheckEnabled and shared.isWallBetween(part) then
+						if (shared.wallCheckEnabled or forceVisible) and shared.isWallBetween(part) then
 							return
 						end
 						shortestDistance = dist
@@ -711,7 +711,7 @@ local headerTitle = Instance.new("TextLabel")
 headerTitle.Name = "HeaderTitle"; headerTitle.Size = UDim2.new(1, -38, 0, 20); headerTitle.Position = UDim2.new(0, 28, 0, 8)
 headerTitle.BackgroundTransparency = 1; headerTitle.Font = TITLE_FONT; headerTitle.TextSize = 11; headerTitle.TextScaled = true
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left; headerTitle.TextColor3 = Color3.new(1, 1, 1)
-headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.4"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
+headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.5"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
 local titleSizeLimit = Instance.new("UITextSizeConstraint"); titleSizeLimit.MaxTextSize = 11; titleSizeLimit.MinTextSize = 6; titleSizeLimit.Parent = headerTitle
 local titleGradient = Instance.new("UIGradient"); titleGradient.Color = rainbowSequence(); titleGradient.Parent = headerTitle
 table.insert(shared.flowGradients, titleGradient)
@@ -1122,8 +1122,9 @@ RunService:BindToRenderStep("QuantumCamlockLock", Enum.RenderPriority.Camera.Val
 	else
 		setAutoRotateDisabled(false)
 		if shared.locked then shared.locked = false; shared.target = nil end
-		if shared.autolockEnabled and not shared.autolockCooldownActive then
-			local t = shared.getClosestTarget(); if t then shared.target = t; shared.locked = true end
+		if (shared.autolockEnabled or shared.triggerbotEnabled) and not shared.autolockCooldownActive then
+			-- same as autolock; the triggerbot additionally needs a clear line of sight to the targeted limb
+			local t = shared.getClosestTarget(false, shared.triggerbotEnabled); if t then shared.target = t; shared.locked = true end
 		end
 	end
 end)
@@ -1482,7 +1483,7 @@ linkInputTouch(closeCfgBtn, function()
 end)
 
 -- ============================================================================
--- PART 11: TRIGGERBOT (fires automatically while an enemy is inside the FOV, without locking on)
+-- PART 11: TRIGGERBOT (locks on like autolock when the targeted limb is visible, and fires while locked)
 -- ============================================================================
 do
 local VIM = nil
@@ -1491,13 +1492,23 @@ do
 	if ok then VIM = svc end
 end
 
+local CLICK_FILE = "QuantumCamlockClickPos.json"
+pcall(function()
+	if isfile and readfile and isfile(CLICK_FILE) then
+		local d = HttpService:JSONDecode(readfile(CLICK_FILE))
+		if type(d.x) == "number" and type(d.y) == "number" then
+			shared.clickPosX = math.clamp(d.x, 0, 1); shared.clickPosY = math.clamp(d.y, 0, 1); shared.clickPosSet = true
+		end
+	end
+end)
+
 -- a touch device has no mouse. On those we must NEVER use mouse functions: they make Roblox switch to PC mode.
 local function isTouchOnly() return UserInputService.TouchEnabled and not UserInputService.MouseEnabled end
 
--- Detection works like AUTOLOCK: any valid enemy inside the FOV circle (respecting the mode, team check,
--- friend check and wall check settings). Unlike autolock it never locks on or moves the camera, it only fires.
+-- The triggerbot locks on exactly like AUTOLOCK does (handled in the lock loop: closest valid enemy inside the FOV
+-- whose targeted limb is visible) and keeps firing for as long as it holds a lock.
 local function enemyInSight()
-	return shared.getClosestTarget() ~= nil
+	return shared.locked and shared.target ~= nil
 end
 
 -- ---- CLICK POSITION: a draggable reticle you place over your game's fire button
@@ -1603,6 +1614,9 @@ linkInputTouch(fireSetBtn, function()
 	local center = marker.AbsolutePosition + marker.AbsoluteSize / 2
 	shared.clickPosX = math.clamp(center.X / size.X, 0, 1); shared.clickPosY = math.clamp(center.Y / size.Y, 0, 1)
 	shared.clickPosSet = true
+	pcall(function()
+		if writefile then writefile(CLICK_FILE, HttpService:JSONEncode({x = shared.clickPosX, y = shared.clickPosY})) end
+	end)
 	marker.Visible = false
 	local pos = clickPoint()
 	if not VIM then
@@ -1814,4 +1828,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v4.4 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v4.5 loaded. RightShift = hide/show menu.")
