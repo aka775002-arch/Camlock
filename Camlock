@@ -1,3 +1,4 @@
+
 -- ============================================================================
 -- PART 1: CORE CONTAINER INITIALIZATION
 -- ============================================================================
@@ -22,6 +23,7 @@ end
 -- FIX: re-executing no longer stacks duplicate loops
 if shared.lockConnection then pcall(function() shared.lockConnection:Disconnect() end) end
 pcall(function() RunService:UnbindFromRenderStep("QuantumCamlockLock") end)
+pcall(function() RunService:UnbindFromRenderStep("QuantumCamlockFreecam") end)
 shared.__camlockGen = (shared.__camlockGen or 0) + 1
 local GEN = shared.__camlockGen
 
@@ -38,6 +40,7 @@ local function fetchFriend(p)
 	friendCache[p.UserId] = ok and res == true
 end
 function shared.isFriend(p) return friendCache[p.UserId] == true end
+function shared.isIgnored(p) return shared.ignoreUsername ~= "" and p ~= nil and string.lower(p.Name) == string.lower(shared.ignoreUsername) end
 for _, p in ipairs(Players:GetPlayers()) do
 	if p ~= localPlayer then task.spawn(fetchFriend, p) end
 end
@@ -72,7 +75,18 @@ shared.bodyRotationSpeed = 0.35
 
 shared.locked = false; shared.autolockEnabled = false
 shared.triggerbotEnabled = false
+shared.invisibleEnabled = false
+shared.flyEnabled = false
+shared.freecamEnabled = false
+shared.radarEnabled = false
+shared.disguiseUsername = ""
 shared.clickPosX = 0.85; shared.clickPosY = 0.6; shared.clickPosSet = false
+shared.triggerFireRate = 0.12 -- seconds between shots
+shared.ignoreUsername = ""
+shared.espTracersEnabled = false
+shared.antiAfkEnabled = false
+shared.compassEnabled = false
+shared.statsEnabled = false
 shared.friendCheckEnabled = false; shared.wallCheckEnabled = false; shared.teamCheckEnabled = false
 shared.wallEspEnabled = false
 shared.crosshairEnabled = true; shared.espMasterEnabled = true
@@ -111,7 +125,8 @@ local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitbo
 	"crosshairEnabled", "fovEnabled", "espMasterEnabled", "wallEspEnabled", "wallCheckEnabled", "teamCheckEnabled",
 	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex",
 	"hitboxExpanded", "autolockEnabled", "modifiersActive", "walkSpeedValue", "jumpPowerValue", "triggerbotEnabled",
-	"clickPosX", "clickPosY", "clickPosSet"}
+	"clickPosX", "clickPosY", "clickPosSet", "triggerFireRate", "invisibleEnabled", "flyEnabled", "freecamEnabled", "radarEnabled", "disguiseUsername",
+	"ignoreUsername", "espTracersEnabled", "antiAfkEnabled", "compassEnabled", "statsEnabled"}
 
 function shared.isWallBetween(part)
 	local res = workspace:Raycast(camera.CFrame.Position, part.Position - camera.CFrame.Position, shared.wallCheckParams)
@@ -292,7 +307,7 @@ function shared.applyHitboxExpansion(char)
 
 	-- friends / teammates must never stay expanded: shrink every part of theirs and skip them
 	local owner = Players:GetPlayerFromCharacter(char)
-	if owner and ((shared.friendCheckEnabled and shared.isFriend(owner)) or isTeammate(char)) then
+	if owner and ((shared.friendCheckEnabled and shared.isFriend(owner)) or isTeammate(char) or shared.isIgnored(owner)) then
 		for part, _ in pairs(shared.originalHitboxData) do
 			if part and part.Parent == char then revertSinglePart(part) end
 		end
@@ -374,6 +389,7 @@ function shared.getClosestTarget(ignoreFov, forceVisible)
 			if pObj then
 				if shared.friendCheckEnabled and shared.isFriend(pObj) then return end
 				if isTeammate(char) then return end
+				if shared.isIgnored(pObj) then return end
 			end
 
 			local sPos, onScreen = camera:WorldToViewportPoint(part.Position)
@@ -583,7 +599,7 @@ function shared.updateEspSectors()
 	if modePlayers() then
 		for _, p in ipairs(Players:GetPlayers()) do
 			local c = p.Character
-			if p ~= localPlayer and c and isAliveChar(c) and inRange(getCharRoot(c)) then
+			if p ~= localPlayer and c and isAliveChar(c) and inRange(getCharRoot(c)) and not shared.isIgnored(p) then
 				if not storage[p] or storage[p].characterLink ~= c then shared.makeEsp(p, "player") end
 			end
 		end
@@ -711,7 +727,7 @@ local headerTitle = Instance.new("TextLabel")
 headerTitle.Name = "HeaderTitle"; headerTitle.Size = UDim2.new(1, -38, 0, 20); headerTitle.Position = UDim2.new(0, 28, 0, 8)
 headerTitle.BackgroundTransparency = 1; headerTitle.Font = TITLE_FONT; headerTitle.TextSize = 11; headerTitle.TextScaled = true
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left; headerTitle.TextColor3 = Color3.new(1, 1, 1)
-headerTitle.Text = "UNIVERSAL CAMLOCK  |  v4.5"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
+headerTitle.Text = "UNIVERSAL CAMLOCK  |  v5.4"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
 local titleSizeLimit = Instance.new("UITextSizeConstraint"); titleSizeLimit.MaxTextSize = 11; titleSizeLimit.MinTextSize = 6; titleSizeLimit.Parent = headerTitle
 local titleGradient = Instance.new("UIGradient"); titleGradient.Color = rainbowSequence(); titleGradient.Parent = headerTitle
 table.insert(shared.flowGradients, titleGradient)
@@ -723,7 +739,9 @@ Instance.new("UICorner", shared.lockDot).CornerRadius = UDim.new(0, 1); shared.l
 
 local headerLine = Instance.new("Frame")
 headerLine.Size = UDim2.new(0.92, 0, 0, 1); headerLine.Position = UDim2.new(0.04, 0, 0, 30)
-headerLine.BackgroundColor3 = THEME.stroke; headerLine.BorderSizePixel = 0; headerLine.ZIndex = 5; headerLine.Parent = hudBackground
+headerLine.BackgroundColor3 = Color3.new(1, 1, 1); headerLine.BorderSizePixel = 0; headerLine.ZIndex = 5; headerLine.Parent = hudBackground
+local headerLineGradient = Instance.new("UIGradient"); headerLineGradient.Color = rainbowSequence(); headerLineGradient.Parent = headerLine
+table.insert(shared.flowGradients, headerLineGradient)
 
 -- pop-in animation when the script loads
 local hudIntro = Instance.new("UIScale"); hudIntro.Scale = 0.85; hudIntro.Parent = mainFrame
@@ -739,7 +757,7 @@ extrasScrollPanel.ZIndex = 1
 extrasScrollPanel.Visible = false
 extrasScrollPanel.ScrollBarThickness = 4
 extrasScrollPanel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 130)
-extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 698)
+extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 996)
 extrasScrollPanel.Parent = mainFrame
 table.insert(shared.themeBackgrounds, extrasScrollPanel)
 local extrasCorner = Instance.new("UICorner"); extrasCorner.CornerRadius = UDim.new(0, 4); extrasCorner.Parent = extrasScrollPanel; addGradient(extrasScrollPanel)
@@ -851,15 +869,17 @@ local _, crosshairBtn, crosshairEmu = shared.createAbsolutePositionedButton("Cro
 local _, fovBtn, fovEmu = shared.createAbsolutePositionedButton("FovToggle", "FOV: ON", 60, true, extrasScrollPanel, "fovEnabled", "FOV")
 local _, autoLockBtn, autoLockEmu = shared.createAbsolutePositionedButton("AutoLockToggle", "AUTOLOCK: OFF", 86, true, extrasScrollPanel, "autolockEnabled", "AUTOLOCK")
 local _, espMasterBtn, espMasterEmu = shared.createAbsolutePositionedButton("EspMasterToggle", "TACTICAL ESP: ON", 112, true, extrasScrollPanel, "espMasterEnabled", "TACTICAL ESP")
-local _, wallEspBtn, wallEspEmu = shared.createAbsolutePositionedButton("WallEspToggle", "WALL ESP: OFF", 138, true, extrasScrollPanel, "wallEspEnabled", "WALL ESP")
-local _, wallCheckBtn, wallCheckEmu = shared.createAbsolutePositionedButton("WallCheckToggle", "WALL CHECK: OFF", 164, true, extrasScrollPanel, "wallCheckEnabled", "WALL CHECK")
-local _, teamCheckBtn, teamCheckEmu = shared.createAbsolutePositionedButton("TeamCheckToggle", "TEAM CHECK: OFF", 190, true, extrasScrollPanel, "teamCheckEnabled", "TEAM CHECK")
-local _, friendCheckBtn, friendCheckEmu = shared.createAbsolutePositionedButton("FriendCheckToggle", "FRIEND CHECK: OFF", 216, true, extrasScrollPanel, "friendCheckEnabled", "FRIEND CHECK")
-local _, hitboxToggleBtn, hitboxToggleEmu = shared.createAbsolutePositionedButton("HitboxToggle", "EXPAND HITBOX: OFF", 242, true, extrasScrollPanel, "hitboxExpanded", "EXPAND HITBOX")
-local _, modifierBtn, modifierEmu = shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 268, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")
-local _, modalityBtn, modalityEmu = shared.createAbsolutePositionedButton("ModalityToggle", "SNAP DIR: BOTH ACTIVE", 294, true, extrasScrollPanel, nil)
-local _, triggerbotBtn, triggerbotEmu = shared.createAbsolutePositionedButton("TriggerbotToggle", "TRIGGERBOT: OFF", 320, true, extrasScrollPanel, "triggerbotEnabled", "TRIGGERBOT")
-local _, fireSetBtn = shared.createAbsolutePositionedButton("SetFireButton", "SET CLICK POSITION", 346, false, extrasScrollPanel, nil)
+local _, radarBtn, radarEmu = shared.createAbsolutePositionedButton("RadarToggle", "RADAR: OFF", 138, true, extrasScrollPanel, "radarEnabled", "RADAR")
+local _, wallEspBtn, wallEspEmu = shared.createAbsolutePositionedButton("WallEspToggle", "WALL ESP: OFF", 164, true, extrasScrollPanel, "wallEspEnabled", "WALL ESP")
+local _, wallCheckBtn, wallCheckEmu = shared.createAbsolutePositionedButton("WallCheckToggle", "WALL CHECK: OFF", 190, true, extrasScrollPanel, "wallCheckEnabled", "WALL CHECK")
+local _, teamCheckBtn, teamCheckEmu = shared.createAbsolutePositionedButton("TeamCheckToggle", "TEAM CHECK: OFF", 216, true, extrasScrollPanel, "teamCheckEnabled", "TEAM CHECK")
+local _, friendCheckBtn, friendCheckEmu = shared.createAbsolutePositionedButton("FriendCheckToggle", "FRIEND CHECK: OFF", 242, true, extrasScrollPanel, "friendCheckEnabled", "FRIEND CHECK")
+local _, hitboxToggleBtn, hitboxToggleEmu = shared.createAbsolutePositionedButton("HitboxToggle", "EXPAND HITBOX: OFF", 268, true, extrasScrollPanel, "hitboxExpanded", "EXPAND HITBOX")
+local _, modifierBtn, modifierEmu = shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 294, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")
+local _, modalityBtn, modalityEmu = shared.createAbsolutePositionedButton("ModalityToggle", "SNAP DIR: BOTH ACTIVE", 320, true, extrasScrollPanel, nil)
+local _, triggerbotBtn, triggerbotEmu = shared.createAbsolutePositionedButton("TriggerbotToggle", "TRIGGERBOT: OFF", 346, true, extrasScrollPanel, "triggerbotEnabled", "TRIGGERBOT")
+local _, fireSetBtn = shared.createAbsolutePositionedButton("SetFireButton", "SET CLICK POSITION", 372, false, extrasScrollPanel, nil)
+local _, stealthMenuBtn = shared.createAbsolutePositionedButton("StealthMenuToggle", "STEALTH MENU", 398, false, extrasScrollPanel, nil)
 modeBtn.Text = "MODE: " .. shared.targetMode:upper()
 modalityBtn.Text = "SNAP DIR: " .. shared.lockModalityMode
 switchBtn.Text = "AIM MOD: " .. shared.targetPartName:upper()
@@ -898,7 +918,8 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 		elseif name == "SpeedSlider" then shared.walkSpeedValue = math.floor(val); label.Text = "WALK SPEED: " .. shared.walkSpeedValue
 		elseif name == "JumpSlider" then shared.jumpPowerValue = math.floor(val); label.Text = "JUMP POWER: " .. shared.jumpPowerValue
 		elseif name == "EspAlphaSlider" then shared.ESP_TRANSPARENCY = val; label.Text = "ESP TRANSPARENCY: " .. string.format("%.2f", val)
-		elseif name == "EspDistSlider" then shared.ESP_MAX_DISTANCE = math.floor(val); label.Text = "ESP MAX DISTANCE: " .. shared.ESP_MAX_DISTANCE .. " studs" end
+		elseif name == "EspDistSlider" then shared.ESP_MAX_DISTANCE = math.floor(val); label.Text = "ESP MAX DISTANCE: " .. shared.ESP_MAX_DISTANCE .. " studs"
+		elseif name == "FireRateSlider" then shared.triggerFireRate = val; label.Text = "FIRE RATE: " .. string.format("%.2f", val) .. "s" end
 	end
 	local function update(pos)
 		local pct = math.clamp((pos.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
@@ -916,18 +937,19 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 	end)
 end
 
-buildSliderAbsoluteFramework("PredSlider", "PREDICTION", 0, 10, shared.PREDICTION_VALUE, 386)
-buildSliderAbsoluteFramework("SmoothSlider", "SMOOTHNESS", 0, 1, shared.SMOOTHNESS_VALUE, 420)
-buildSliderAbsoluteFramework("FovSlider", "FOV RADIUS", shared.MIN_FOV_LIMIT, shared.MAX_FOV_LIMIT, shared.FOV_RADIUS, 454)
-buildSliderAbsoluteFramework("HitboxSlider", "HITBOX SCALE", shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT, shared.hitboxSizeValue, 488)
-buildSliderAbsoluteFramework("SpeedSlider", "WALK SPEED", 16, shared.MAX_WALKSPEED_LIMIT, shared.walkSpeedValue, 522)
-buildSliderAbsoluteFramework("JumpSlider", "JUMP POWER", 50, shared.MAX_JUMPPOWER_LIMIT, shared.jumpPowerValue, 556)
-buildSliderAbsoluteFramework("EspAlphaSlider", "ESP TRANSPARENCY", 0, 1, shared.ESP_TRANSPARENCY, 590)
-buildSliderAbsoluteFramework("EspDistSlider", "ESP MAX DISTANCE", 50, 10000, shared.ESP_MAX_DISTANCE, 624)
+buildSliderAbsoluteFramework("PredSlider", "PREDICTION", 0, 10, shared.PREDICTION_VALUE, 438)
+buildSliderAbsoluteFramework("SmoothSlider", "SMOOTHNESS", 0, 1, shared.SMOOTHNESS_VALUE, 472)
+buildSliderAbsoluteFramework("FovSlider", "FOV RADIUS", shared.MIN_FOV_LIMIT, shared.MAX_FOV_LIMIT, shared.FOV_RADIUS, 506)
+buildSliderAbsoluteFramework("HitboxSlider", "HITBOX SCALE", shared.MIN_HITBOX_LIMIT, shared.MAX_HITBOX_LIMIT, shared.hitboxSizeValue, 540)
+buildSliderAbsoluteFramework("SpeedSlider", "WALK SPEED", 16, shared.MAX_WALKSPEED_LIMIT, shared.walkSpeedValue, 574)
+buildSliderAbsoluteFramework("JumpSlider", "JUMP POWER", 50, shared.MAX_JUMPPOWER_LIMIT, shared.jumpPowerValue, 608)
+buildSliderAbsoluteFramework("EspAlphaSlider", "ESP TRANSPARENCY", 0, 1, shared.ESP_TRANSPARENCY, 642)
+buildSliderAbsoluteFramework("EspDistSlider", "ESP MAX DISTANCE", 50, 10000, shared.ESP_MAX_DISTANCE, 676)
+buildSliderAbsoluteFramework("FireRateSlider", "FIRE RATE", 0.05, 1, shared.triggerFireRate, 710)
 local sectionDivider = Instance.new("Frame")
-sectionDivider.Size = UDim2.new(0.92, 0, 0, 1); sectionDivider.Position = UDim2.new(0.04, 0, 0, 376)
+sectionDivider.Size = UDim2.new(0.92, 0, 0, 1); sectionDivider.Position = UDim2.new(0.04, 0, 0, 428)
 sectionDivider.BackgroundColor3 = THEME.stroke; sectionDivider.BorderSizePixel = 0; sectionDivider.ZIndex = 1; sectionDivider.Parent = extrasScrollPanel
-local _, unloadBtn, unloadEmu = shared.createAbsolutePositionedButton("UnloadScript", "UNLOAD SCRIPT", 662, false, extrasScrollPanel, nil)
+local _, unloadBtn, unloadEmu = shared.createAbsolutePositionedButton("UnloadScript", "UNLOAD SCRIPT", 956, false, extrasScrollPanel, nil)
 unloadBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
 
 -- Crosshair
@@ -1153,22 +1175,38 @@ local function coreLimbCycleMacro()
 end
 linkInputTouch(switchBtn, coreLimbCycleMacro); switchEmu.Event:Connect(coreLimbCycleMacro)
 
+-- Which side panel currently occupies the slide-out slot: "extras", "stealth" or nil.
+-- The stealth menu reuses this same slot and the same open/close tween, swapping places with the extras panel.
+local activePanel = nil
+local function sidePanelYOffset(height)
+	local viewH = camera.ViewportSize.Y
+	local top = mainFrame.AbsolutePosition.Y
+	return math.clamp(0, 10 - top, viewH - 10 - height - top)
+end
+
 linkInputTouch(shared.extendButton, function()
-	shared.menuExpanded = true; extendBtn.Visible = false; extrasScrollPanel.Visible = true
+	shared.menuExpanded = true; extendBtn.Visible = false; extrasScrollPanel.Visible = true; activePanel = "extras"
 	if shared.configButton then shared.configButton.Visible = false end
 	-- keep the whole panel on screen (it used to hang off the bottom on smaller screens)
 	local viewH = camera.ViewportSize.Y
-	local panelH = math.max(150, math.min(560, viewH - 20))
+	local panelH = math.max(150, math.min(650, viewH - 20))
 	extrasScrollPanel.Size = UDim2.new(0, 290, 0, panelH)
-	local top = mainFrame.AbsolutePosition.Y
-	local yOff = math.clamp(0, 10 - top, viewH - 10 - panelH - top)
+	local yOff = sidePanelYOffset(panelH)
 	local openTween = TweenService:Create(extrasScrollPanel, tweenInfo, {Position = UDim2.new(0, -295, 0, yOff)})
 	openTween:Play(); openTween.Completed:Connect(function() if shared.menuExpanded then closeExtrasWrap.Visible = true end end)
 end)
 linkInputTouch(closeExtrasBtn, function()
+	-- closes whichever panel is currently showing (extras or stealth), the same way either one opened
 	shared.menuExpanded = false; closeExtrasWrap.Visible = false
-	local closeTween = TweenService:Create(extrasScrollPanel, tweenInfo, {Position = UDim2.new(0, 0, 0, 0)})
-	closeTween:Play(); closeTween.Completed:Connect(function() if not shared.menuExpanded then extrasScrollPanel.Visible = false; extendBtn.Visible = true; if shared.configButton then shared.configButton.Visible = true end end end)
+	local panel = (activePanel == "stealth") and shared.stealthPanel or extrasScrollPanel
+	activePanel = nil
+	local closeTween = TweenService:Create(panel, tweenInfo, {Position = UDim2.new(0, 0, 0, 0)})
+	closeTween:Play(); closeTween.Completed:Connect(function()
+		if not shared.menuExpanded then
+			panel.Visible = false; extendBtn.Visible = true
+			if shared.configButton then shared.configButton.Visible = true end
+		end
+	end)
 end)
 
 -- Helper so each toggle is wired to both click and keybind with one definition
@@ -1217,6 +1255,16 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	if GEN ~= shared.__camlockGen then return end
 	if processed or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
 	if input.KeyCode == Enum.KeyCode.RightShift then mainFrame.Visible = not mainFrame.Visible return end
+	if input.KeyCode == Enum.KeyCode.End then
+		-- panic key: turn off everything risky and hide the menu in one press
+		shared.locked = false; shared.target = nil; shared.autolockEnabled = false
+		shared.triggerbotEnabled = false; shared.espMasterEnabled = false
+		shared.flyEnabled = false; shared.freecamEnabled = false; shared.invisibleEnabled = false
+		if shared.hitboxExpanded then shared.hitboxExpanded = false; shared.refreshHitboxState() end
+		mainFrame.Visible = false
+		warn("[Camlock] Panic key (End) pressed: risky features turned off and the menu hidden.")
+		return
+	end
 	for name, code in pairs(customKeybindRegistry) do
 		if input.KeyCode == code and shared.keybindSignals[name] then shared.keybindSignals[name]:Fire() end
 	end
@@ -1231,7 +1279,7 @@ local SLOT_KEYS = {}
 for _, k in ipairs(SAVED_KEYS) do table.insert(SLOT_KEYS, k) end
 local SLIDER_KEYS = {
 	PredSlider = "PREDICTION_VALUE", SmoothSlider = "SMOOTHNESS_VALUE", FovSlider = "FOV_RADIUS", HitboxSlider = "hitboxSizeValue",
-	SpeedSlider = "walkSpeedValue", JumpSlider = "jumpPowerValue", EspAlphaSlider = "ESP_TRANSPARENCY", EspDistSlider = "ESP_MAX_DISTANCE",
+	SpeedSlider = "walkSpeedValue", JumpSlider = "jumpPowerValue", EspAlphaSlider = "ESP_TRANSPARENCY", EspDistSlider = "ESP_MAX_DISTANCE", FireRateSlider = "triggerFireRate",
 }
 
 shared.__camlockSlots = shared.__camlockSlots or {} -- also keeps slots for this session if the executor can't write files
@@ -1302,6 +1350,9 @@ local function applySlot(i)
 	if not shared.modifiersActive then
 		local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if hum then hum.WalkSpeed = 16; hum.JumpPower = 50; pcall(function() hum.JumpHeight = 7.2 end) end
+	end
+	if shared.disguiseUsername ~= "" and shared.applyDisguise then
+		task.spawn(function() shared.applyDisguise(shared.disguiseUsername) end)
 	end
 
 	-- keybinds
@@ -1481,6 +1532,341 @@ linkInputTouch(closeCfgBtn, function()
 		end
 	end)
 end)
+
+-- ============================================================================
+-- PART 12: STEALTH MENU (reached only from inside the extras panel; opens/closes the same way extras does)
+-- ============================================================================
+do
+local stealthPanel = Instance.new("Frame")
+stealthPanel.Name = "StealthPanel"; stealthPanel.Size = UDim2.new(0, 290, 0, 316)
+stealthPanel.BackgroundColor3 = Color3.new(1, 1, 1); stealthPanel.BackgroundTransparency = 0.04
+stealthPanel.ZIndex = 1; stealthPanel.Visible = false; stealthPanel.Parent = mainFrame
+Instance.new("UICorner", stealthPanel).CornerRadius = UDim.new(0, 4); addGradient(stealthPanel)
+local stealthStroke = Instance.new("UIStroke"); stealthStroke.Thickness = 1.5; stealthStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+stealthStroke.Parent = stealthPanel; addFlowingBorder(stealthStroke)
+shared.stealthPanel = stealthPanel
+
+local stealthTitle = Instance.new("TextLabel")
+stealthTitle.Size = UDim2.new(0.92, 0, 0, 20); stealthTitle.Position = UDim2.new(0.04, 0, 0, 8); stealthTitle.BackgroundTransparency = 1
+stealthTitle.Font = UI_FONT; stealthTitle.TextSize = 13; stealthTitle.Text = "STEALTH"; stealthTitle.TextColor3 = Color3.fromRGB(240, 240, 255)
+stealthTitle.ZIndex = 2; stealthTitle.Parent = stealthPanel; table.insert(textSyncList, stealthTitle)
+
+local _, invisBtn, invisEmu = shared.createAbsolutePositionedButton("InvisibilityToggle", "INVISIBILITY: OFF", 36, true, stealthPanel, "invisibleEnabled", "INVISIBILITY")
+local _, flyBtn, flyEmu = shared.createAbsolutePositionedButton("FlyToggle", "FLY: OFF", 62, true, stealthPanel, "flyEnabled", "FLY")
+local _, freecamBtn, freecamEmu = shared.createAbsolutePositionedButton("FreecamToggle", "FREECAM: OFF", 88, true, stealthPanel, "freecamEnabled", "FREECAM")
+
+local disguiseDivider = Instance.new("Frame")
+disguiseDivider.Size = UDim2.new(0.92, 0, 0, 1); disguiseDivider.Position = UDim2.new(0.04, 0, 0, 118)
+disguiseDivider.BackgroundColor3 = THEME.stroke; disguiseDivider.BorderSizePixel = 0; disguiseDivider.ZIndex = 2; disguiseDivider.Parent = stealthPanel
+
+local disguiseLabel = Instance.new("TextLabel")
+disguiseLabel.Size = UDim2.new(0.92, 0, 0, 16); disguiseLabel.Position = UDim2.new(0.04, 0, 0, 124); disguiseLabel.BackgroundTransparency = 1
+disguiseLabel.Font = UI_FONT; disguiseLabel.TextSize = 12; disguiseLabel.TextColor3 = Color3.fromRGB(240, 240, 255)
+disguiseLabel.Text = "LARP"; disguiseLabel.TextXAlignment = Enum.TextXAlignment.Left; disguiseLabel.ZIndex = 2; disguiseLabel.Parent = stealthPanel
+table.insert(textSyncList, disguiseLabel)
+
+local nameBox = Instance.new("TextBox")
+nameBox.Size = UDim2.new(0.92, 0, 0, 24); nameBox.Position = UDim2.new(0.04, 0, 0, 144)
+nameBox.BackgroundColor3 = THEME.button; nameBox.BackgroundTransparency = 0.1
+nameBox.Font = UI_FONT; nameBox.TextSize = 12; nameBox.ClearTextOnFocus = false
+nameBox.PlaceholderText = "Username to copy"; nameBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 125)
+nameBox.TextColor3 = Color3.fromRGB(245, 245, 255); nameBox.Text = shared.disguiseUsername
+nameBox.ZIndex = 2; nameBox.Parent = stealthPanel
+Instance.new("UICorner", nameBox).CornerRadius = UDim.new(0, 6)
+local nameBoxStroke = Instance.new("UIStroke"); nameBoxStroke.Thickness = 1; nameBoxStroke.Color = THEME.stroke
+nameBoxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; nameBoxStroke.Parent = nameBox
+
+local applyBtn = Instance.new("TextButton")
+applyBtn.Size = UDim2.new(0.44, 0, 0, 24); applyBtn.Position = UDim2.new(0.04, 0, 0, 172)
+applyBtn.BackgroundColor3 = THEME.button; applyBtn.BackgroundTransparency = 0.1; applyBtn.Text = "APPLY"
+applyBtn.TextColor3 = Color3.fromRGB(245, 245, 255); applyBtn.Font = UI_FONT; applyBtn.TextSize = 12
+applyBtn.AutoButtonColor = false; applyBtn.ZIndex = 2; applyBtn.Parent = stealthPanel
+Instance.new("UICorner", applyBtn).CornerRadius = UDim.new(0, 6)
+local applyStroke = Instance.new("UIStroke"); applyStroke.Thickness = 1; applyStroke.Color = THEME.stroke
+applyStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; applyStroke.Parent = applyBtn
+decorateButton(applyBtn)
+
+local revertBtn = Instance.new("TextButton")
+revertBtn.Size = UDim2.new(0.44, 0, 0, 24); revertBtn.Position = UDim2.new(0.52, 0, 0, 172)
+revertBtn.BackgroundColor3 = THEME.button; revertBtn.BackgroundTransparency = 0.1; revertBtn.Text = "REVERT"
+revertBtn.TextColor3 = Color3.fromRGB(255, 120, 120); revertBtn.Font = UI_FONT; revertBtn.TextSize = 12
+revertBtn.AutoButtonColor = false; revertBtn.ZIndex = 2; revertBtn.Parent = stealthPanel
+Instance.new("UICorner", revertBtn).CornerRadius = UDim.new(0, 6)
+local revertStroke = Instance.new("UIStroke"); revertStroke.Thickness = 1; revertStroke.Color = THEME.stroke
+revertStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; revertStroke.Parent = revertBtn
+decorateButton(revertBtn)
+
+local stealthNote = Instance.new("TextLabel")
+stealthNote.Size = UDim2.new(0.92, 0, 0, 56); stealthNote.Position = UDim2.new(0.04, 0, 0, 204); stealthNote.BackgroundTransparency = 1
+stealthNote.Font = UI_FONT; stealthNote.TextSize = 11; stealthNote.TextWrapped = true; stealthNote.TextColor3 = Color3.fromRGB(150, 160, 190)
+stealthNote.TextXAlignment = Enum.TextXAlignment.Left; stealthNote.TextYAlignment = Enum.TextYAlignment.Top
+stealthNote.Text = "INVISIBILITY, FLY and FREECAM only affect your own client, as explained above. LARP copies a chosen username's avatar onto your own character using Roblox's normal avatar-loading system; it is visible only on your own screen, and the real player is completely unaffected."
+stealthNote.ZIndex = 2; stealthNote.Parent = stealthPanel
+
+local _, backBtn = shared.createAbsolutePositionedButton("StealthBack", "BACK", 264, false, stealthPanel, nil)
+
+-- open: slide the extras panel back to the closed slot, then slide the stealth panel out from it (same tween)
+linkInputTouch(stealthMenuBtn, function()
+	if not shared.menuExpanded or activePanel ~= "extras" then return end
+	activePanel = "stealth"
+	local hideTween = TweenService:Create(extrasScrollPanel, tweenInfo, {Position = UDim2.new(0, 0, 0, 0)})
+	hideTween:Play()
+	hideTween.Completed:Connect(function()
+		if activePanel ~= "stealth" then return end
+		extrasScrollPanel.Visible = false
+		stealthPanel.Position = UDim2.new(0, 0, 0, 0); stealthPanel.Visible = true
+		local yOff = sidePanelYOffset(stealthPanel.AbsoluteSize.Y)
+		TweenService:Create(stealthPanel, tweenInfo, {Position = UDim2.new(0, -295, 0, yOff)}):Play()
+	end)
+end)
+
+-- back: the reverse swap, returning to the extras panel
+linkInputTouch(backBtn, function()
+	if activePanel ~= "stealth" then return end
+	activePanel = "extras"
+	local hideTween = TweenService:Create(stealthPanel, tweenInfo, {Position = UDim2.new(0, 0, 0, 0)})
+	hideTween:Play()
+	hideTween.Completed:Connect(function()
+		if activePanel ~= "extras" then return end
+		stealthPanel.Visible = false
+		extrasScrollPanel.Position = UDim2.new(0, 0, 0, 0); extrasScrollPanel.Visible = true
+		local yOff = sidePanelYOffset(extrasScrollPanel.AbsoluteSize.Y)
+		TweenService:Create(extrasScrollPanel, tweenInfo, {Position = UDim2.new(0, -295, 0, yOff)}):Play()
+	end)
+end)
+
+-- INVISIBILITY: hides your own view of your character only (client-side). You keep walking and
+-- colliding completely normally, so this alone just lets you see through yourself; your real position
+-- still replicates to the server and every other client as normal, so this is not true invisibility.
+local hideParts, hideDecals = {}, {}
+local hideChar, hideLastScan, wasHidden = nil, 0, false
+
+local function clearHide()
+	for _, part in ipairs(hideParts) do
+		if part.Parent then part.LocalTransparencyModifier = 0 end
+	end
+	table.clear(hideParts)
+	for decal, original in pairs(hideDecals) do
+		if decal.Parent then decal.Transparency = original end
+	end
+	table.clear(hideDecals)
+	hideChar = nil; wasHidden = false
+end
+
+local function scanHide(char)
+	table.clear(hideParts)
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") then
+			table.insert(hideParts, d)
+		elseif d:IsA("Decal") or d:IsA("Texture") then
+			if hideDecals[d] == nil then hideDecals[d] = d.Transparency end
+			d.Transparency = 1
+		end
+	end
+	hideChar = char
+end
+
+RunService.RenderStepped:Connect(function()
+	if GEN ~= shared.__camlockGen then return end
+	local char = localPlayer.Character
+	if shared.invisibleEnabled and char then
+		local now = tick()
+		if char ~= hideChar or now - hideLastScan > 0.5 then hideLastScan = now; scanHide(char) end
+		wasHidden = true
+		for _, part in ipairs(hideParts) do
+			if part.Parent then part.LocalTransparencyModifier = 1 end
+		end
+	elseif wasHidden then
+		clearHide()
+	end
+end)
+
+-- FLY: a separate, optional true-noclip toggle. Anchors your character so it has no collision at all and
+-- can pass through walls and floors, flown with the same input as normal walking (WASD or the mobile
+-- joystick), projected along the camera's full look direction so looking up or down flies you up or down.
+-- Your position still replicates as normal, so this does not hide you from anyone who is looking.
+local NOCLIP_SPEED = 50 -- studs per second
+local flyParts, flyCollide = {}, {}
+local flyChar, flyRoot, flyHum, flyLastScan, wasFlying = nil, nil, nil, 0, false
+local sinkParams = RaycastParams.new()
+sinkParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function stopFlying()
+	for part, collide in pairs(flyCollide) do
+		if part.Parent then part.CanCollide = collide end
+	end
+	table.clear(flyParts); table.clear(flyCollide)
+
+	-- if you ended up inside geometry or mid-air, drop you onto the nearest solid ground below so you
+	-- don't stay stuck inside a wall or floor
+	if flyRoot and flyRoot.Parent then
+		flyRoot.Anchored = false
+		local result = workspace:Raycast(flyRoot.Position + Vector3.new(0, 300, 0), Vector3.new(0, -2000, 0), sinkParams)
+		if result then
+			local rot = flyRoot.CFrame - flyRoot.CFrame.Position
+			pcall(function() flyRoot.CFrame = CFrame.new(flyRoot.Position.X, result.Position.Y + 3, flyRoot.Position.Z) * rot end)
+		else
+			warn("[Camlock Fly] No ground detected below you when turning this off. You may be left floating or falling.")
+		end
+	end
+	-- let the Humanoid's normal state machine take back over (see below for why we park it in "Running")
+	if flyHum then pcall(function() flyHum:SetStateEnabled(Enum.HumanoidStateType.Physics, true) end) end
+	flyChar = nil; flyRoot = nil; flyHum = nil; wasFlying = false
+end
+shared.releaseInvisibility = stopFlying -- unload() calls this to make sure fly is released safely
+
+local function scanFly(char, root, hum)
+	table.clear(flyParts); table.clear(flyCollide)
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") then table.insert(flyParts, d); flyCollide[d] = d.CanCollide end
+	end
+	flyChar = char; flyRoot = root; flyHum = hum
+	sinkParams.FilterDescendantsInstances = {char}
+	-- Anchoring the root normally pushes the Humanoid into the "Physics" state, and Roblox's own
+	-- movement controller then stops updating MoveDirection, which is what made flight get stuck
+	-- facing one way with no response in some directions. Keeping it out of that state fixes it.
+	pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Physics, false) end)
+end
+
+RunService.Heartbeat:Connect(function(dt)
+	if GEN ~= shared.__camlockGen then return end
+	local char = localPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if shared.flyEnabled and char and hum and root then
+		local now = tick()
+		if char ~= flyChar or now - flyLastScan > 0.5 then flyLastScan = now; scanFly(char, root, hum) end
+		wasFlying = true
+		for _, part in ipairs(flyParts) do
+			if part.Parent then part.CanCollide = false end
+		end
+		if not root.Anchored then root.Anchored = true end
+		if hum:GetState() ~= Enum.HumanoidStateType.Running then
+			pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end) -- keeps MoveDirection updating in every direction
+		end
+
+		local moveDir = hum.MoveDirection
+		if moveDir.Magnitude > 0.05 then
+			local flatLook = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+			flatLook = flatLook.Magnitude > 0.001 and flatLook.Unit or Vector3.new(0, 0, -1)
+			local flatRight = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
+			flatRight = flatRight.Magnitude > 0.001 and flatRight.Unit or Vector3.new(1, 0, 0)
+			local forwardAmt = moveDir:Dot(flatLook)
+			local rightAmt = moveDir:Dot(flatRight)
+			local flyDir = camera.CFrame.LookVector * forwardAmt + camera.CFrame.RightVector * rightAmt
+			if flyDir.Magnitude > 0.001 then
+				local step = flyDir.Unit * math.min(flyDir.Magnitude, 1) * NOCLIP_SPEED * dt
+				pcall(function() root.CFrame = root.CFrame + step end)
+			end
+		end
+	elseif wasFlying then
+		stopFlying()
+	end
+end)
+
+-- LARP: copies another player's current avatar onto your own character using Roblox's ordinary
+-- avatar-loading calls (the same ones the game itself uses to show anyone's avatar). Nothing here is
+-- sent anywhere: the new look only exists in your own client's copy of your character, so only you see it.
+local originalDescription = nil
+
+local function captureOriginalDescription(char)
+	if originalDescription then return end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then pcall(function() originalDescription = hum:GetAppliedDescription() end) end
+end
+
+local function applyDisguiseTo(char, username)
+	if not char or not username or username == "" then return end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+	captureOriginalDescription(char)
+	local ok, userId = pcall(function() return Players:GetUserIdFromNameAsync(username) end)
+	if not ok or not userId then
+		warn("[Camlock LARP] Could not find a player named '" .. username .. "'.")
+		return false
+	end
+	local ok2, desc = pcall(function() return Players:GetHumanoidDescriptionFromUserId(userId) end)
+	if ok2 and desc then
+		pcall(function() hum:ApplyDescription(desc) end)
+		return true
+	end
+	warn("[Camlock LARP] Could not load an avatar for '" .. username .. "'.")
+	return false
+end
+shared.applyDisguise = function(username) applyDisguiseTo(localPlayer.Character, username) end
+
+linkInputTouch(applyBtn, function()
+	local name = nameBox.Text:match("^%s*(.-)%s*$")
+	if name == "" then return end
+	applyBtn.Text = "LOADING..."
+	task.spawn(function()
+		local ok = applyDisguiseTo(localPlayer.Character, name)
+		shared.disguiseUsername = ok and name or shared.disguiseUsername
+		applyBtn.Text = "APPLY"
+	end)
+end)
+
+linkInputTouch(revertBtn, function()
+	shared.disguiseUsername = ""
+	local char = localPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and originalDescription then pcall(function() hum:ApplyDescription(originalDescription) end) end
+end)
+
+-- re-apply after every respawn for as long as a disguise is active
+localPlayer.CharacterAdded:Connect(function(char)
+	if GEN ~= shared.__camlockGen then return end
+	if shared.disguiseUsername ~= "" then
+		task.wait(1) -- let the character finish loading its own default look first
+		if shared.disguiseUsername ~= "" then applyDisguiseTo(char, shared.disguiseUsername) end
+	end
+end)
+
+bindAction(invisBtn, invisEmu, function() shared.invisibleEnabled = not shared.invisibleEnabled end)
+bindAction(flyBtn, flyEmu, function() shared.flyEnabled = not shared.flyEnabled end)
+end -- stealth
+
+-- ============================================================================
+-- PART 13: FREECAM (detaches only the camera; your character never moves, so nobody else ever sees it)
+-- ============================================================================
+do
+local FREECAM_SPEED = 70 -- studs per second
+local freecamPos = nil
+
+RunService:BindToRenderStep("QuantumCamlockFreecam", Enum.RenderPriority.Camera.Value + 2, function(dt)
+	if GEN ~= shared.__camlockGen then return end
+	if not shared.freecamEnabled then freecamPos = nil; return end
+	if workspace.CurrentCamera then camera = workspace.CurrentCamera end
+	if not freecamPos then freecamPos = camera.CFrame.Position end
+
+	-- uses the same input as normal walking (WASD or the mobile joystick); the character itself is
+	-- never anchored or moved, so this reads MoveDirection exactly as reliably as regular movement does
+	local char = localPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		local moveDir = hum.MoveDirection
+		if moveDir.Magnitude > 0.05 then
+			local flatLook = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+			flatLook = flatLook.Magnitude > 0.001 and flatLook.Unit or Vector3.new(0, 0, -1)
+			local flatRight = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
+			flatRight = flatRight.Magnitude > 0.001 and flatRight.Unit or Vector3.new(1, 0, 0)
+			local forwardAmt = moveDir:Dot(flatLook)
+			local rightAmt = moveDir:Dot(flatRight)
+			local dir = camera.CFrame.LookVector * forwardAmt + camera.CFrame.RightVector * rightAmt
+			if dir.Magnitude > 0.001 then
+				freecamPos = freecamPos + dir.Unit * math.min(dir.Magnitude, 1) * FREECAM_SPEED * dt
+			end
+		end
+	end
+
+	-- keep whatever rotation the normal camera controller already computed this frame (so mouselook /
+	-- touch-drag keeps working exactly as usual) and only replace the position
+	local rot = camera.CFrame - camera.CFrame.Position
+	camera.CFrame = CFrame.new(freecamPos) * rot
+end)
+
+bindAction(freecamBtn, freecamEmu, function() shared.freecamEnabled = not shared.freecamEnabled end)
+end -- freecam
 
 -- ============================================================================
 -- PART 11: TRIGGERBOT (locks on like autolock when the targeted limb is visible, and fires while locked)
@@ -1680,17 +2066,25 @@ end
 shared.triggerRelease = function() pcall(triggerRelease) end
 
 local warnedNoFire = false
+local PRESS_HOLD = 0.05 -- how long each shot's press pulse lasts, regardless of fire rate
 RunService.RenderStepped:Connect(function()
 	if GEN ~= shared.__camlockGen then return end
 	if not shared.triggerbotEnabled then
 		if heldKind then shared.triggerRelease() end
 		return
 	end
+	if settingPosition then return end -- don't fire while you're busy placing the click marker
+	local myHum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if not myHum or myHum.Health <= 0 then
+		if heldKind then shared.triggerRelease() end
+		return
+	end
 	local inSight = not UserInputService:GetFocusedTextBox() and enemyInSight()
 	local now = tick()
+	local gap = math.max(shared.triggerFireRate - PRESS_HOLD, 0.02)
 	if inSight then
 		if not heldKind then
-			if now - releaseTime >= 0.05 then
+			if now - releaseTime >= gap then
 				local ok, kind = pcall(triggerPress)
 				if ok and kind then
 					heldKind = kind; pressTime = now
@@ -1700,7 +2094,7 @@ RunService.RenderStepped:Connect(function()
 					warn("[Camlock Triggerbot] Nothing to fire with. Use SET CLICK POSITION, or equip a tool.")
 				end
 			end
-		elseif now - pressTime >= 0.05 then
+		elseif now - pressTime >= PRESS_HOLD then
 			shared.triggerRelease(); releaseTime = now
 		end
 	elseif heldKind then
@@ -1713,6 +2107,244 @@ bindAction(triggerbotBtn, triggerbotEmu, function()
 	if not shared.triggerbotEnabled and heldKind then shared.triggerRelease() end
 end)
 end -- triggerbot
+
+-- ============================================================================
+-- PART 14: RADAR (a small fixed-orientation minimap built from the ESP's own tracked entities)
+-- ============================================================================
+do
+local RADAR_RANGE = 150 -- studs shown edge-to-edge; entities further out clamp to the rim
+local radarFrame = Instance.new("Frame")
+radarFrame.Name = "RadarFrame"; radarFrame.Size = UDim2.new(0, 110, 0, 110)
+radarFrame.AnchorPoint = Vector2.new(0, 1); radarFrame.Position = UDim2.new(0, 24, 1, -24)
+radarFrame.BackgroundColor3 = Color3.fromRGB(6, 7, 14); radarFrame.BackgroundTransparency = 0.25
+radarFrame.Visible = false; radarFrame.ZIndex = 6; radarFrame.Parent = screenGui
+Instance.new("UICorner", radarFrame).CornerRadius = UDim.new(1, 0)
+local radarRingStroke = Instance.new("UIStroke"); radarRingStroke.Thickness = 1.5; radarRingStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+radarRingStroke.Parent = radarFrame; addFlowingBorder(radarRingStroke)
+
+local function radarRing(scale)
+	local ring = Instance.new("Frame")
+	ring.AnchorPoint = Vector2.new(0.5, 0.5); ring.Position = UDim2.new(0.5, 0, 0.5, 0)
+	ring.Size = UDim2.new(scale, 0, scale, 0); ring.BackgroundTransparency = 1; ring.ZIndex = 6; ring.Parent = radarFrame
+	Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+	local ringStroke = Instance.new("UIStroke"); ringStroke.Thickness = 1; ringStroke.Transparency = 0.6
+	ringStroke.Color = Color3.fromRGB(110, 120, 160); ringStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	ringStroke.Parent = ring
+end
+radarRing(0.66); radarRing(0.33)
+
+local radarLabel = Instance.new("TextLabel")
+radarLabel.Size = UDim2.new(1, 0, 0, 14); radarLabel.Position = UDim2.new(0, 0, 1, 2); radarLabel.BackgroundTransparency = 1
+radarLabel.Font = UI_FONT; radarLabel.TextSize = 9; radarLabel.TextColor3 = Color3.fromRGB(150, 160, 190)
+radarLabel.Text = RADAR_RANGE .. " STUD RANGE"; radarLabel.ZIndex = 6; radarLabel.Parent = radarFrame
+table.insert(textSyncList, radarLabel)
+
+local selfDot = Instance.new("Frame")
+selfDot.AnchorPoint = Vector2.new(0.5, 0.5); selfDot.Position = UDim2.new(0.5, 0, 0.5, 0); selfDot.Size = UDim2.new(0, 6, 0, 6)
+selfDot.BackgroundColor3 = Color3.new(1, 1, 1); selfDot.BorderSizePixel = 0; selfDot.ZIndex = 6; selfDot.Parent = radarFrame
+Instance.new("UICorner", selfDot).CornerRadius = UDim.new(1, 0)
+
+local radarDots = {}
+local function radarDotFor(obj)
+	local dot = radarDots[obj]
+	if not dot then
+		dot = Instance.new("Frame")
+		dot.AnchorPoint = Vector2.new(0.5, 0.5); dot.Size = UDim2.new(0, 6, 0, 6)
+		dot.BorderSizePixel = 0; dot.ZIndex = 6; dot.Parent = radarFrame
+		Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+		radarDots[obj] = dot
+	end
+	return dot
+end
+
+RunService.RenderStepped:Connect(function()
+	if GEN ~= shared.__camlockGen then return end
+	radarFrame.Visible = shared.radarEnabled
+	if not shared.radarEnabled then return end
+
+	local root = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	local radius = radarFrame.AbsoluteSize.X / 2
+	local seen = {}
+	for obj, data in pairs(shared.activeEspStorage) do
+		local target = data.characterLink
+		local part = target and target.Parent and (data.adornee or target:FindFirstChild("HumanoidRootPart"))
+		if part then
+			seen[obj] = true
+			local dx = part.Position.X - root.Position.X
+			local dz = part.Position.Z - root.Position.Z
+			local dist = math.sqrt(dx * dx + dz * dz)
+			local px, py
+			if dist <= RADAR_RANGE then
+				px = (dx / RADAR_RANGE) * radius; py = (dz / RADAR_RANGE) * radius
+			elseif dist > 0 then
+				px = (dx / dist) * radius; py = (dz / dist) * radius
+			else
+				px = 0; py = 0
+			end
+			local dot = radarDotFor(obj)
+			dot.Position = UDim2.new(0.5, px, 0.5, py)
+			dot.BackgroundColor3 = data.lastColor or Color3.new(1, 1, 1)
+		end
+	end
+	for obj, dot in pairs(radarDots) do
+		if not seen[obj] then dot:Destroy(); radarDots[obj] = nil end
+	end
+end)
+
+bindAction(radarBtn, radarEmu, function() shared.radarEnabled = not shared.radarEnabled end)
+end -- radar
+
+-- ============================================================================
+-- PART 15: EXTRA UTILITIES (ignore list, ESP tracers, anti-AFK, compass, FPS/ping, a travel waypoint)
+-- ============================================================================
+do
+local extraDivider = Instance.new("Frame")
+extraDivider.Size = UDim2.new(0.92, 0, 0, 1); extraDivider.Position = UDim2.new(0.04, 0, 0, 750)
+extraDivider.BackgroundColor3 = THEME.stroke; extraDivider.BorderSizePixel = 0; extraDivider.ZIndex = 1; extraDivider.Parent = extrasScrollPanel
+
+-- IGNORE PLAYER: one username that every targeting system (ESP, lock, autolock, hitbox, triggerbot)
+-- treats as if it were not there at all, same idea as Friend Check but for a single name you choose.
+local ignoreBox = Instance.new("TextBox")
+ignoreBox.Size = UDim2.new(0.92, 0, 0, 24); ignoreBox.Position = UDim2.new(0.04, 0, 0, 758)
+ignoreBox.BackgroundColor3 = THEME.button; ignoreBox.BackgroundTransparency = 0.1
+ignoreBox.Font = UI_FONT; ignoreBox.TextSize = 11; ignoreBox.ClearTextOnFocus = false
+ignoreBox.PlaceholderText = "Ignore this username (optional)"; ignoreBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 125)
+ignoreBox.TextColor3 = Color3.fromRGB(245, 245, 255); ignoreBox.Text = shared.ignoreUsername
+ignoreBox.ZIndex = 1; ignoreBox.Parent = extrasScrollPanel
+Instance.new("UICorner", ignoreBox).CornerRadius = UDim.new(0, 6)
+local ignoreBoxStroke = Instance.new("UIStroke"); ignoreBoxStroke.Thickness = 1; ignoreBoxStroke.Color = THEME.stroke
+ignoreBoxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; ignoreBoxStroke.Parent = ignoreBox
+ignoreBox.FocusLost:Connect(function()
+	shared.ignoreUsername = ignoreBox.Text:match("^%s*(.-)%s*$")
+end)
+
+local _, tracersBtn, tracersEmu = shared.createAbsolutePositionedButton("TracersToggle", "ESP TRACERS: OFF", 790, true, extrasScrollPanel, "espTracersEnabled", "ESP TRACERS")
+local _, afkBtn, afkEmu = shared.createAbsolutePositionedButton("AfkToggle", "ANTI-AFK: OFF", 816, true, extrasScrollPanel, "antiAfkEnabled", "ANTI-AFK")
+local _, compassBtn, compassEmu = shared.createAbsolutePositionedButton("CompassToggle", "COMPASS: OFF", 842, true, extrasScrollPanel, "compassEnabled", "COMPASS")
+local _, statsBtn, statsEmu = shared.createAbsolutePositionedButton("StatsToggle", "FPS / PING: OFF", 868, true, extrasScrollPanel, "statsEnabled", "FPS / PING")
+local _, saveWaypointBtn = shared.createAbsolutePositionedButton("SaveWaypoint", "SAVE WAYPOINT", 894, false, extrasScrollPanel, nil)
+local _, tpWaypointBtn = shared.createAbsolutePositionedButton("TpWaypoint", "TELEPORT TO WAYPOINT", 920, false, extrasScrollPanel, nil)
+
+bindAction(tracersBtn, tracersEmu, function() shared.espTracersEnabled = not shared.espTracersEnabled end)
+bindAction(afkBtn, afkEmu, function() shared.antiAfkEnabled = not shared.antiAfkEnabled end)
+bindAction(compassBtn, compassEmu, function() shared.compassEnabled = not shared.compassEnabled end)
+bindAction(statsBtn, statsEmu, function() shared.statsEnabled = not shared.statsEnabled end)
+
+-- ---- ESP TRACERS: a line from the bottom of your screen to each ESP-tracked target, reusing the
+-- same colors ESP already computed for them
+local tracerHolder = Instance.new("Frame")
+tracerHolder.Name = "TracerHolder"; tracerHolder.Size = UDim2.new(1, 0, 1, 0); tracerHolder.BackgroundTransparency = 1
+tracerHolder.Visible = false; tracerHolder.ZIndex = 4; tracerHolder.Parent = screenGui
+local tracerFrames = {}
+local function tracerFor(obj)
+	local f = tracerFrames[obj]
+	if not f then
+		f = Instance.new("Frame")
+		f.AnchorPoint = Vector2.new(0.5, 0.5); f.BorderSizePixel = 0; f.BackgroundTransparency = 0.2
+		f.ZIndex = 4; f.Parent = tracerHolder
+		tracerFrames[obj] = f
+	end
+	return f
+end
+
+RunService.RenderStepped:Connect(function()
+	if GEN ~= shared.__camlockGen then return end
+	tracerHolder.Visible = shared.espTracersEnabled and shared.espMasterEnabled
+	if not tracerHolder.Visible then return end
+	local size = camera.ViewportSize
+	local origin = Vector2.new(size.X / 2, size.Y)
+	local seen = {}
+	for obj, data in pairs(shared.activeEspStorage) do
+		local part = data.visible ~= false and data.adornee
+		if part and part.Parent then
+			local screenPos, onScreen = camera:WorldToViewportPoint(part.Position)
+			if onScreen then
+				seen[obj] = true
+				local target = Vector2.new(screenPos.X, screenPos.Y)
+				local diff = target - origin
+				local len = diff.Magnitude
+				local f = tracerFor(obj)
+				f.Size = UDim2.new(0, math.max(len, 1), 0, 2)
+				f.Position = UDim2.new(0, (origin.X + target.X) / 2, 0, (origin.Y + target.Y) / 2)
+				f.Rotation = math.deg(math.atan2(diff.Y, diff.X))
+				f.BackgroundColor3 = data.lastColor or Color3.new(1, 1, 1)
+			end
+		end
+	end
+	for obj, f in pairs(tracerFrames) do
+		if not seen[obj] then f:Destroy(); tracerFrames[obj] = nil end
+	end
+end)
+
+-- ---- ANTI-AFK: resets Roblox's own idle timer using the VirtualUser service Roblox provides for
+-- exactly this, so it is the standard, sanctioned way scripts prevent an AFK kick
+local VirtualUser = game:GetService("VirtualUser")
+localPlayer.Idled:Connect(function()
+	if GEN ~= shared.__camlockGen or not shared.antiAfkEnabled then return end
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end)
+end)
+
+-- ---- COMPASS: a small heading readout fixed at the top of the screen
+local compassLabel = Instance.new("TextLabel")
+compassLabel.Size = UDim2.new(0, 140, 0, 20); compassLabel.AnchorPoint = Vector2.new(0.5, 0)
+compassLabel.Position = UDim2.new(0.5, 0, 0, 10); compassLabel.BackgroundColor3 = Color3.fromRGB(6, 7, 14)
+compassLabel.BackgroundTransparency = 0.35; compassLabel.Font = UI_FONT; compassLabel.TextSize = 12
+compassLabel.TextColor3 = Color3.fromRGB(230, 230, 245); compassLabel.Visible = false; compassLabel.ZIndex = 6; compassLabel.Parent = screenGui
+Instance.new("UICorner", compassLabel).CornerRadius = UDim.new(0, 4)
+local DIRS = {"N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"}
+
+RunService.RenderStepped:Connect(function()
+	if GEN ~= shared.__camlockGen then return end
+	compassLabel.Visible = shared.compassEnabled
+	if not shared.compassEnabled then return end
+	local look = camera.CFrame.LookVector
+	local angle = math.deg(math.atan2(look.X, -look.Z)) % 360
+	local idx = math.floor((angle / 22.5) + 0.5) % 16 + 1
+	compassLabel.Text = string.format("%s  %03d%s", DIRS[idx], math.floor(angle), "\xC2\xB0")
+end)
+
+-- ---- FPS / PING: a small performance readout; ping is read the same informal way most Roblox scripts
+-- do (there is no official public API for it), so it falls back to "N/A" if that path is unavailable
+local Stats = game:GetService("Stats")
+local statsLabel = Instance.new("TextLabel")
+statsLabel.Size = UDim2.new(0, 140, 0, 18); statsLabel.AnchorPoint = Vector2.new(1, 0)
+statsLabel.Position = UDim2.new(1, -10, 0, 10); statsLabel.BackgroundColor3 = Color3.fromRGB(6, 7, 14)
+statsLabel.BackgroundTransparency = 0.35; statsLabel.Font = UI_FONT; statsLabel.TextSize = 12
+statsLabel.TextColor3 = Color3.fromRGB(230, 230, 245); statsLabel.TextXAlignment = Enum.TextXAlignment.Right
+statsLabel.Visible = false; statsLabel.ZIndex = 6; statsLabel.Parent = screenGui
+Instance.new("UICorner", statsLabel).CornerRadius = UDim.new(0, 4)
+local fpsAccum, fpsFrames, fpsValue = 0, 0, 0
+RunService.RenderStepped:Connect(function(dt)
+	if GEN ~= shared.__camlockGen then return end
+	fpsAccum += dt; fpsFrames += 1
+	if fpsAccum >= 0.5 then fpsValue = math.floor(fpsFrames / fpsAccum + 0.5); fpsAccum = 0; fpsFrames = 0 end
+	statsLabel.Visible = shared.statsEnabled
+	if not shared.statsEnabled then return end
+	local ping = "N/A"
+	pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) .. "ms" end)
+	statsLabel.Text = string.format("FPS %d  |  PING %s", fpsValue, ping)
+end)
+
+-- ---- WAYPOINT: save your spot, teleport back to it later. This is an ordinary position change, the
+-- same as any teleport, so it replicates normally and some games may flag or revert a long-distance jump.
+local waypointCFrame = nil
+linkInputTouch(saveWaypointBtn, function()
+	local root = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	waypointCFrame = root.CFrame
+	saveWaypointBtn.Text = "WAYPOINT SAVED"
+	task.delay(1.2, function() saveWaypointBtn.Text = "SAVE WAYPOINT" end)
+end)
+linkInputTouch(tpWaypointBtn, function()
+	local root = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not root or not waypointCFrame then return end
+	pcall(function() root.CFrame = waypointCFrame + Vector3.new(0, 3, 0) end)
+end)
+end -- extra utilities
 
 -- ============================================================================
 -- PART 10: FX (shine sweep, scanline and corner brackets, all following the rainbow)
@@ -1808,6 +2440,7 @@ function shared.unload()
 	shared.__camlockGen = (shared.__camlockGen or 0) + 1 -- turns every loop/handler of this run into a no-op
 	shared.locked = false; shared.target = nil; shared.hitboxExpanded = false
 	if shared.releaseAutoRotate then shared.releaseAutoRotate() end
+	if shared.releaseInvisibility then shared.releaseInvisibility() end
 	if shared.triggerRelease then shared.triggerRelease() end
 	shared.revertAllHitboxes()
 	shared.clearTargetEsp()
@@ -1817,6 +2450,7 @@ function shared.unload()
 	end
 	shared.modifiersActive = false
 	pcall(function() RunService:UnbindFromRenderStep("QuantumCamlockLock") end)
+	pcall(function() RunService:UnbindFromRenderStep("QuantumCamlockFreecam") end)
 	screenGui:Destroy()
 end
 bindAction(unloadBtn, unloadEmu, function() shared.unload() end)
@@ -1828,4 +2462,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v4.5 loaded. RightShift = hide/show menu.")
+print("[Master Core] Camlock v5.4 loaded. RightShift = hide/show menu, End = panic.")
