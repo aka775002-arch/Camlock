@@ -1,4 +1,3 @@
-
 -- ============================================================================
 -- PART 1: CORE CONTAINER INITIALIZATION
 -- ============================================================================
@@ -80,6 +79,8 @@ shared.flyEnabled = false
 shared.freecamEnabled = false
 shared.radarEnabled = false
 shared.disguiseUsername = ""
+shared.spectateEnabled = false
+shared.spectateTarget = nil
 shared.clickPosX = 0.85; shared.clickPosY = 0.6; shared.clickPosSet = false
 shared.triggerFireRate = 0.12 -- seconds between shots
 shared.ignoreUsername = ""
@@ -126,7 +127,7 @@ local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitbo
 	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex",
 	"hitboxExpanded", "autolockEnabled", "modifiersActive", "walkSpeedValue", "jumpPowerValue", "triggerbotEnabled",
 	"clickPosX", "clickPosY", "clickPosSet", "triggerFireRate", "invisibleEnabled", "flyEnabled", "freecamEnabled", "radarEnabled", "disguiseUsername",
-	"ignoreUsername", "espTracersEnabled", "antiAfkEnabled", "compassEnabled", "statsEnabled"}
+	"ignoreUsername", "espTracersEnabled", "antiAfkEnabled", "compassEnabled", "statsEnabled"} -- spectateEnabled is deliberately not saved: it should never silently turn back on
 
 function shared.isWallBetween(part)
 	local res = workspace:Raycast(camera.CFrame.Position, part.Position - camera.CFrame.Position, shared.wallCheckParams)
@@ -727,7 +728,7 @@ local headerTitle = Instance.new("TextLabel")
 headerTitle.Name = "HeaderTitle"; headerTitle.Size = UDim2.new(1, -38, 0, 20); headerTitle.Position = UDim2.new(0, 28, 0, 8)
 headerTitle.BackgroundTransparency = 1; headerTitle.Font = TITLE_FONT; headerTitle.TextSize = 11; headerTitle.TextScaled = true
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left; headerTitle.TextColor3 = Color3.new(1, 1, 1)
-headerTitle.Text = "UNIVERSAL CAMLOCK  |  v5.4"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
+headerTitle.Text = "UNIVERSAL CAMLOCK  |  v5.5"; headerTitle.ZIndex = 5; headerTitle.Parent = hudBackground
 local titleSizeLimit = Instance.new("UITextSizeConstraint"); titleSizeLimit.MaxTextSize = 11; titleSizeLimit.MinTextSize = 6; titleSizeLimit.Parent = headerTitle
 local titleGradient = Instance.new("UIGradient"); titleGradient.Color = rainbowSequence(); titleGradient.Parent = headerTitle
 table.insert(shared.flowGradients, titleGradient)
@@ -1250,21 +1251,24 @@ bindAction(modalityBtn, modalityEmu, function()
 	modalityBtn.Text = "SNAP DIR: " .. shared.lockModalityMode
 end)
 
+-- panic: turns off everything risky and hides the menu in one call. Shared by the End key and the
+-- ".panic" chat command.
+function shared.panic()
+	shared.locked = false; shared.target = nil; shared.autolockEnabled = false
+	shared.triggerbotEnabled = false; shared.espMasterEnabled = false
+	shared.flyEnabled = false; shared.freecamEnabled = false; shared.invisibleEnabled = false
+	shared.spectateEnabled = false
+	if shared.hitboxExpanded then shared.hitboxExpanded = false; shared.refreshHitboxState() end
+	mainFrame.Visible = false
+	warn("[Camlock] Panic: risky features turned off and the menu hidden.")
+end
+
 -- FIX: keybinds now actually fire their button
 UserInputService.InputBegan:Connect(function(input, processed)
 	if GEN ~= shared.__camlockGen then return end
 	if processed or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
 	if input.KeyCode == Enum.KeyCode.RightShift then mainFrame.Visible = not mainFrame.Visible return end
-	if input.KeyCode == Enum.KeyCode.End then
-		-- panic key: turn off everything risky and hide the menu in one press
-		shared.locked = false; shared.target = nil; shared.autolockEnabled = false
-		shared.triggerbotEnabled = false; shared.espMasterEnabled = false
-		shared.flyEnabled = false; shared.freecamEnabled = false; shared.invisibleEnabled = false
-		if shared.hitboxExpanded then shared.hitboxExpanded = false; shared.refreshHitboxState() end
-		mainFrame.Visible = false
-		warn("[Camlock] Panic key (End) pressed: risky features turned off and the menu hidden.")
-		return
-	end
+	if input.KeyCode == Enum.KeyCode.End then shared.panic() return end
 	for name, code in pairs(customKeybindRegistry) do
 		if input.KeyCode == code and shared.keybindSignals[name] then shared.keybindSignals[name]:Fire() end
 	end
@@ -1822,8 +1826,53 @@ localPlayer.CharacterAdded:Connect(function(char)
 	end
 end)
 
+-- SPECTATE: an automatic follow-camera, unlike FREECAM which you fly yourself. It picks the next
+-- ESP-tracked player each time you press NEXT TARGET and smoothly trails behind them. Only your camera
+-- moves; your own character stays exactly where it is, same safety as FREECAM.
+RunService:BindToRenderStep("QuantumCamlockSpectate", Enum.RenderPriority.Camera.Value + 2, function()
+	if GEN ~= shared.__camlockGen or not shared.spectateEnabled then return end
+	if workspace.CurrentCamera then camera = workspace.CurrentCamera end
+	local char = shared.spectateTarget
+	if not (char and char.Parent) then
+		for _, data in pairs(shared.activeEspStorage) do
+			if data.kind ~= "object" and data.characterLink and data.characterLink.Parent then
+				shared.spectateTarget = data.characterLink; break
+			end
+		end
+		return
+	end
+	local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+	if not root then return end
+	local behind = root.CFrame.LookVector * -12 + Vector3.new(0, 6, 0)
+	local desired = CFrame.new(root.Position + behind, root.Position + Vector3.new(0, 2, 0))
+	camera.CFrame = camera.CFrame:Lerp(desired, 0.12)
+end)
+
+linkInputTouch(spectateNextBtn, function()
+	local candidates = {}
+	for _, data in pairs(shared.activeEspStorage) do
+		if data.kind ~= "object" and data.characterLink and data.characterLink.Parent then
+			table.insert(candidates, data.characterLink)
+		end
+	end
+	if #candidates == 0 then return end
+	local nextIndex = 1
+	for i, char in ipairs(candidates) do
+		if char == shared.spectateTarget then nextIndex = (i % #candidates) + 1; break end
+	end
+	shared.spectateTarget = candidates[nextIndex]
+end)
+
+bindAction(spectateBtn, spectateEmu, function()
+	shared.spectateEnabled = not shared.spectateEnabled
+	if shared.spectateEnabled then shared.freecamEnabled = false end
+end)
+
 bindAction(invisBtn, invisEmu, function() shared.invisibleEnabled = not shared.invisibleEnabled end)
-bindAction(flyBtn, flyEmu, function() shared.flyEnabled = not shared.flyEnabled end)
+bindAction(flyBtn, flyEmu, function()
+	shared.flyEnabled = not shared.flyEnabled
+	if shared.flyEnabled then shared.spectateEnabled = false end
+end)
 end -- stealth
 
 -- ============================================================================
@@ -1865,7 +1914,10 @@ RunService:BindToRenderStep("QuantumCamlockFreecam", Enum.RenderPriority.Camera.
 	camera.CFrame = CFrame.new(freecamPos) * rot
 end)
 
-bindAction(freecamBtn, freecamEmu, function() shared.freecamEnabled = not shared.freecamEnabled end)
+bindAction(freecamBtn, freecamEmu, function()
+	shared.freecamEnabled = not shared.freecamEnabled
+	if shared.freecamEnabled then shared.spectateEnabled = false end
+end)
 end -- freecam
 
 -- ============================================================================
@@ -2347,6 +2399,50 @@ end)
 end -- extra utilities
 
 -- ============================================================================
+-- PART 16: CHAT COMMANDS (type these in the normal chat box; only you ever see them processed,
+-- nothing here changes what you actually send)
+-- ============================================================================
+do
+local COMMANDS = {
+	lock = function() shared.autolockEnabled = not shared.autolockEnabled end,
+	esp = function() shared.espMasterEnabled = not shared.espMasterEnabled end,
+	triggerbot = function() shared.triggerbotEnabled = not shared.triggerbotEnabled end,
+	fly = function() shared.flyEnabled = not shared.flyEnabled; if shared.flyEnabled then shared.spectateEnabled = false end end,
+	freecam = function() shared.freecamEnabled = not shared.freecamEnabled; if shared.freecamEnabled then shared.spectateEnabled = false end end,
+	invis = function() shared.invisibleEnabled = not shared.invisibleEnabled end,
+	radar = function() shared.radarEnabled = not shared.radarEnabled end,
+	tracers = function() shared.espTracersEnabled = not shared.espTracersEnabled end,
+	menu = function() mainFrame.Visible = not mainFrame.Visible end,
+	panic = function() shared.panic() end,
+}
+
+local function handleChatCommand(message)
+	local word = message:lower():match("^%s*%.(%a+)%s*$")
+	local action = word and COMMANDS[word]
+	if action then
+		local ok, err = pcall(action)
+		if not ok then warn("[Camlock Chat Commands] " .. tostring(err)) end
+	end
+end
+
+localPlayer.Chatted:Connect(function(message)
+	if GEN ~= shared.__camlockGen then return end
+	handleChatCommand(message)
+end)
+
+-- also listen on the newer chat system, when this game uses it, so commands work there too
+pcall(function()
+	local TextChatService = game:GetService("TextChatService")
+	if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+		TextChatService.SendingMessage:Connect(function(msg)
+			if GEN ~= shared.__camlockGen then return end
+			handleChatCommand(msg.Text)
+		end)
+	end
+end)
+end -- chat commands
+
+-- ============================================================================
 -- PART 10: FX (shine sweep, scanline and corner brackets, all following the rainbow)
 -- ============================================================================
 do
@@ -2462,4 +2558,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Master Core] Camlock v5.4 loaded. RightShift = hide/show menu, End = panic.")
+print("[Master Core] Camlock v5.5 loaded. RightShift = hide/show menu, End = panic, chat .lock/.esp/.panic etc.")
