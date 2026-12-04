@@ -1,6 +1,3 @@
--- ============================================================================
--- PART 1: CORE CONTAINER INITIALIZATION
--- ============================================================================
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -43,9 +40,6 @@ for _, p in ipairs(Players:GetPlayers()) do
 end
 Players.PlayerAdded:Connect(function(p) task.spawn(fetchFriend, p) end)
 
--- ============================================================================
--- PART 2: GLOBAL CONFIGURATION STATES
--- ============================================================================
 shared.RAINBOW_SPEED = 0.20
 shared.FOV_RADIUS = 120
 shared.MAX_FOV_LIMIT = 300
@@ -212,9 +206,6 @@ function shared.getObjectList()
 	return objectCache
 end
 
--- ============================================================================
--- PART 3: PROXIMITY TARGETING ALGORITHMS & LIMB RESOLUTION
--- ============================================================================
 function shared.resolveTargetPart(char)
 	if not char then return nil end
 	local name = shared.targetPartName
@@ -413,9 +404,6 @@ function shared.getClosestTarget(ignoreFov, forceVisible)
 	return closestTarget
 end
 
--- ============================================================================
--- PART 4: ESP DRAWING ENGINE
--- ============================================================================
 function shared.clearTargetEsp()
 	for _, c in pairs(CoreGui:GetChildren()) do
 		if string.sub(c.Name, -4) == "_ESP" then c:Destroy() end
@@ -616,9 +604,6 @@ function shared.updateEspSectors()
 	end
 end
 
--- ============================================================================
--- PART 5: DUAL-PANEL MASTER FRAMES
--- ============================================================================
 local THEME = {
 	panelTop = Color3.fromRGB(14, 18, 34), panelBottom = Color3.fromRGB(4, 5, 12),
 	button = Color3.fromRGB(16, 20, 38), buttonOn = Color3.fromRGB(10, 50, 44), buttonOff = Color3.fromRGB(46, 14, 28),
@@ -658,22 +643,15 @@ end
 
 local function decorateButton(btn)
 	local scale = Instance.new("UIScale"); scale.Parent = btn
-	local info = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	local baseTransparency = btn.BackgroundTransparency
+	local info = TweenInfo.new(0.08)
 	btn.InputBegan:Connect(function(input)
-		local t = input.UserInputType
-		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			TweenService:Create(scale, info, {Scale = 0.95}):Play()
-		elseif t == Enum.UserInputType.MouseMovement then
-			TweenService:Create(btn, info, {BackgroundTransparency = math.max(baseTransparency - 0.1, 0)}):Play()
 		end
 	end)
 	btn.InputEnded:Connect(function(input)
-		local t = input.UserInputType
-		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			TweenService:Create(scale, info, {Scale = 1}):Play()
-		elseif t == Enum.UserInputType.MouseMovement then
-			TweenService:Create(btn, info, {BackgroundTransparency = baseTransparency}):Play()
 		end
 	end)
 end
@@ -813,9 +791,6 @@ function shared.createAbsolutePositionedButton(name, text, yOffset, isBindable, 
 	return container, btn, emuSig
 end
 
--- ============================================================================
--- PART 6: BUTTONS & SLIDERS
--- ============================================================================
 local _, lockBtn, lockEmu = shared.createAbsolutePositionedButton("LockToggle", "CORE LOCK: OFF", 38, true, hudBackground, "locked", "CORE LOCK")
 lockBtn.Size = UDim2.new(0.78, 0, 0, 32)
 local keyBox = lockBtn.Parent:FindFirstChild("KeybindBox"); if keyBox then keyBox.Size = UDim2.new(0.18, 0, 0, 32) end
@@ -981,9 +956,6 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
 
--- ============================================================================
--- PART 7: RUNTIME SIMULATION LOOPS
--- ============================================================================
 RunService.PreSimulation:Connect(function()
 	if GEN ~= shared.__camlockGen then return end
 	local character = localPlayer.Character
@@ -1120,9 +1092,6 @@ RunService:BindToRenderStep("QuantumCamlockLock", Enum.RenderPriority.Camera.Val
 	end
 end)
 
--- ============================================================================
--- PART 8: INPUT HANDLERS
--- ============================================================================
 local tweenInfo = TweenInfo.new(0.40, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out)
 
 local function coreLockToggleMacro()
@@ -1234,9 +1203,6 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 end)
 
--- ============================================================================
--- PART 9: CONFIG SLOTS (save / load / delete, with names)
--- ============================================================================
 local SLOT_COUNT = 5
 local SLOT_FILE = "QuantumCamlockSlots.json"
 local SLOT_KEYS = {}
@@ -1493,9 +1459,6 @@ linkInputTouch(closeCfgBtn, function()
 	end)
 end)
 
--- ============================================================================
--- PART 12: STEALTH MENU (reached only from inside the extras panel; opens/closes the same way extras does)
--- ============================================================================
 do
 local stealthPanel = Instance.new("Frame")
 stealthPanel.Name = "StealthPanel"; stealthPanel.Size = UDim2.new(0, 290, 0, 316)
@@ -1806,11 +1769,8 @@ bindAction(flyBtn, flyEmu, function()
 	shared.flyEnabled = not shared.flyEnabled
 	if shared.flyEnabled then shared.spectateEnabled = false end
 end)
-end -- stealth
+end
 
--- ============================================================================
--- PART 13: FREECAM (detaches only the camera; your character never moves, so nobody else ever sees it)
--- ============================================================================
 do
 local freecamPos = nil
 
@@ -1846,11 +1806,8 @@ bindAction(freecamBtn, freecamEmu, function()
 	shared.freecamEnabled = not shared.freecamEnabled
 	if shared.freecamEnabled then shared.spectateEnabled = false end
 end)
-end -- freecam
+end
 
--- ============================================================================
--- PART 11: TRIGGERBOT (locks on like autolock when the targeted limb is visible, and fires while locked)
--- ============================================================================
 do
 local VIM = nil
 do
@@ -2077,11 +2034,8 @@ bindAction(triggerbotBtn, triggerbotEmu, function()
 	shared.triggerbotEnabled = not shared.triggerbotEnabled
 	if not shared.triggerbotEnabled and heldKind then shared.triggerRelease() end
 end)
-end -- triggerbot
+end
 
--- ============================================================================
--- PART 14: RADAR (a small fixed-orientation minimap built from the ESP's own tracked entities)
--- ============================================================================
 do
 local RADAR_RANGE = 150
 local radarFrame = Instance.new("Frame")
@@ -2164,11 +2118,8 @@ RunService.RenderStepped:Connect(function()
 end)
 
 bindAction(radarBtn, radarEmu, function() shared.radarEnabled = not shared.radarEnabled end)
-end -- radar
+end
 
--- ============================================================================
--- PART 15: EXTRA UTILITIES (ignore list, ESP tracers, anti-AFK, compass, FPS/ping, a travel waypoint)
--- ============================================================================
 do
 local extraDivider = Instance.new("Frame")
 extraDivider.Size = UDim2.new(0.92, 0, 0, 1); extraDivider.Position = UDim2.new(0.04, 0, 0, 786)
@@ -2304,97 +2255,7 @@ linkInputTouch(tpWaypointBtn, function()
 	if not root or not waypointCFrame then return end
 	pcall(function() root.CFrame = waypointCFrame + Vector3.new(0, 3, 0) end)
 end)
-end -- extra utilities
-
--- ============================================================================
--- PART 10: FX (shine sweep, scanline and corner brackets, all following the rainbow)
--- ============================================================================
-do
-local SHINE_PERIOD, SHINE_DURATION, SHINE_OPACITY = 3, 0.9, 0.5
-local SCAN_PERIOD = 4.5
-local fxLayers = {}
-
-local function addFX(target, decorated)
-	local layer = {target = target}
-
-	local clip = Instance.new("Frame")
-	clip.Name = "FXClip"; clip.BackgroundTransparency = 1; clip.ClipsDescendants = true; clip.Active = false
-	clip.ZIndex = 50; clip.Visible = false; clip.Parent = mainFrame
-
-	local band = Instance.new("Frame")
-	band.Name = "ShineBand"; band.BackgroundColor3 = Color3.new(1, 1, 1); band.BorderSizePixel = 0; band.Active = false
-	band.Size = UDim2.new(0.3, 0, 2, 0); band.AnchorPoint = Vector2.new(0.5, 0.5); band.Rotation = 20; band.ZIndex = 50; band.Parent = clip
-	local fade = Instance.new("UIGradient")
-	fade.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 1 - SHINE_OPACITY), NumberSequenceKeypoint.new(1, 1),
-	})
-	fade.Parent = band
-	layer.clip, layer.band = clip, band
-
-	if decorated then
-		local scan = Instance.new("Frame")
-		scan.Name = "ScanLine"; scan.Size = UDim2.new(1, 0, 0, 2); scan.BorderSizePixel = 0; scan.Active = false
-		scan.BackgroundColor3 = Color3.new(1, 1, 1); scan.ZIndex = 49; scan.Parent = clip
-		local scanFade = Instance.new("UIGradient")
-		scanFade.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.7), NumberSequenceKeypoint.new(1, 1),
-		})
-		scanFade.Parent = scan
-		table.insert(shared.accentFills, scan)
-		layer.scan = scan
-
-		local deco = Instance.new("Frame")
-		deco.Name = "Brackets"; deco.BackgroundTransparency = 1; deco.Active = false; deco.Visible = false; deco.ZIndex = 49; deco.Parent = mainFrame
-		local function bracketBar(ax, ay, w, h)
-			local f = Instance.new("Frame")
-			f.AnchorPoint = Vector2.new(ax, ay)
-			f.Position = UDim2.new(ax, ax == 0 and -3 or 3, ay, ay == 0 and -3 or 3)
-			f.Size = UDim2.fromOffset(w, h); f.BorderSizePixel = 0; f.BackgroundColor3 = Color3.new(1, 1, 1)
-			f.ZIndex = 49; f.Active = false; f.Parent = deco
-			table.insert(shared.accentFills, f)
-		end
-		for _, corner in ipairs({{0, 0}, {1, 0}, {0, 1}, {1, 1}}) do
-			bracketBar(corner[1], corner[2], 16, 2)
-			bracketBar(corner[1], corner[2], 2, 16)
-		end
-		layer.deco = deco
-	end
-	table.insert(fxLayers, layer)
 end
-
-addFX(hudBackground, true); addFX(extrasScrollPanel, true); addFX(configPanel, true)
-addFX(extendBtn, false); addFX(configBtn, false)
-
-local fxEpoch = tick()
-RunService.RenderStepped:Connect(function()
-	if GEN ~= shared.__camlockGen then return end
-	local now = tick()
-	local t = (now - fxEpoch) % SHINE_PERIOD
-	local shineActive = t < SHINE_DURATION
-	local p = shineActive and (t / SHINE_DURATION) or 0
-	p = p * p * (3 - 2 * p)
-	local scanY = ((now - fxEpoch) % SCAN_PERIOD) / SCAN_PERIOD
-	local origin = mainFrame.AbsolutePosition
-	for _, layer in ipairs(fxLayers) do
-		local target = layer.target
-		local shown = target.Visible and target.AbsoluteSize.X > 0
-		if shown then
-			local pos, size = target.AbsolutePosition, target.AbsoluteSize
-			local offset = UDim2.fromOffset(pos.X - origin.X, pos.Y - origin.Y)
-			local dims = UDim2.fromOffset(size.X, size.Y)
-			layer.clip.Position = offset; layer.clip.Size = dims
-			layer.clip.Visible = shineActive or layer.scan ~= nil
-			layer.band.Visible = shineActive
-			layer.band.Position = UDim2.new(-0.3 + p * 1.6, 0, 0.5, 0)
-			if layer.scan then layer.scan.Position = UDim2.new(0, 0, scanY, 0) end
-			if layer.deco then layer.deco.Position = offset; layer.deco.Size = dims; layer.deco.Visible = true end
-		else
-			layer.clip.Visible = false
-			if layer.deco then layer.deco.Visible = false end
-		end
-	end
-end)
-end -- shine
 
 function shared.unload()
 	shared.__camlockGen = (shared.__camlockGen or 0) + 1
