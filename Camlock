@@ -1469,7 +1469,7 @@ end)
 
 do
 local stealthPanel = Instance.new("Frame")
-stealthPanel.Name = "StealthPanel"; stealthPanel.Size = UDim2.new(0, 290, 0, 316)
+stealthPanel.Name = "StealthPanel"; stealthPanel.Size = UDim2.new(0, 290, 0, 368)
 stealthPanel.BackgroundColor3 = Color3.new(1, 1, 1); stealthPanel.BackgroundTransparency = 0.04
 stealthPanel.ZIndex = 1; stealthPanel.Visible = false; stealthPanel.Parent = mainFrame
 Instance.new("UICorner", stealthPanel).CornerRadius = UDim.new(0, 4); addGradient(stealthPanel)
@@ -1485,19 +1485,21 @@ stealthTitle.ZIndex = 2; stealthTitle.Parent = stealthPanel; table.insert(textSy
 local _, invisBtn, invisEmu = shared.createAbsolutePositionedButton("InvisibilityToggle", "INVISIBILITY: OFF", 36, true, stealthPanel, "invisibleEnabled", "INVISIBILITY")
 local _, flyBtn, flyEmu = shared.createAbsolutePositionedButton("FlyToggle", "FLY: OFF", 62, true, stealthPanel, "flyEnabled", "FLY")
 local _, freecamBtn, freecamEmu = shared.createAbsolutePositionedButton("FreecamToggle", "FREECAM: OFF", 88, true, stealthPanel, "freecamEnabled", "FREECAM")
+local _, spectateBtn, spectateEmu = shared.createAbsolutePositionedButton("SpectateToggle", "SPECTATE: OFF", 114, true, stealthPanel, "spectateEnabled", "SPECTATE")
+local _, spectateNextBtn = shared.createAbsolutePositionedButton("SpectateNext", "NEXT TARGET", 140, false, stealthPanel, nil)
 
 local disguiseDivider = Instance.new("Frame")
-disguiseDivider.Size = UDim2.new(0.92, 0, 0, 1); disguiseDivider.Position = UDim2.new(0.04, 0, 0, 118)
+disguiseDivider.Size = UDim2.new(0.92, 0, 0, 1); disguiseDivider.Position = UDim2.new(0.04, 0, 0, 170)
 disguiseDivider.BackgroundColor3 = THEME.stroke; disguiseDivider.BorderSizePixel = 0; disguiseDivider.ZIndex = 2; disguiseDivider.Parent = stealthPanel
 
 local disguiseLabel = Instance.new("TextLabel")
-disguiseLabel.Size = UDim2.new(0.92, 0, 0, 16); disguiseLabel.Position = UDim2.new(0.04, 0, 0, 124); disguiseLabel.BackgroundTransparency = 1
+disguiseLabel.Size = UDim2.new(0.92, 0, 0, 16); disguiseLabel.Position = UDim2.new(0.04, 0, 0, 176); disguiseLabel.BackgroundTransparency = 1
 disguiseLabel.Font = UI_FONT; disguiseLabel.TextSize = 12; disguiseLabel.TextColor3 = Color3.fromRGB(240, 240, 255)
 disguiseLabel.Text = "LARP"; disguiseLabel.TextXAlignment = Enum.TextXAlignment.Left; disguiseLabel.ZIndex = 2; disguiseLabel.Parent = stealthPanel
 table.insert(textSyncList, disguiseLabel)
 
 local nameBox = Instance.new("TextBox")
-nameBox.Size = UDim2.new(0.92, 0, 0, 24); nameBox.Position = UDim2.new(0.04, 0, 0, 144)
+nameBox.Size = UDim2.new(0.92, 0, 0, 24); nameBox.Position = UDim2.new(0.04, 0, 0, 196)
 nameBox.BackgroundColor3 = THEME.button; nameBox.BackgroundTransparency = 0.1
 nameBox.Font = UI_FONT; nameBox.TextSize = 12; nameBox.ClearTextOnFocus = false
 nameBox.PlaceholderText = "Username to copy"; nameBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 125)
@@ -1508,7 +1510,7 @@ local nameBoxStroke = Instance.new("UIStroke"); nameBoxStroke.Thickness = 1; nam
 nameBoxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; nameBoxStroke.Parent = nameBox
 
 local applyBtn = Instance.new("TextButton")
-applyBtn.Size = UDim2.new(0.44, 0, 0, 24); applyBtn.Position = UDim2.new(0.04, 0, 0, 172)
+applyBtn.Size = UDim2.new(0.44, 0, 0, 24); applyBtn.Position = UDim2.new(0.04, 0, 0, 224)
 applyBtn.BackgroundColor3 = THEME.button; applyBtn.BackgroundTransparency = 0.1; applyBtn.Text = "APPLY"
 applyBtn.TextColor3 = Color3.fromRGB(245, 245, 255); applyBtn.Font = UI_FONT; applyBtn.TextSize = 12
 applyBtn.AutoButtonColor = false; applyBtn.ZIndex = 2; applyBtn.Parent = stealthPanel
@@ -1518,7 +1520,7 @@ applyStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; applyStroke.Parent = 
 decorateButton(applyBtn)
 
 local revertBtn = Instance.new("TextButton")
-revertBtn.Size = UDim2.new(0.44, 0, 0, 24); revertBtn.Position = UDim2.new(0.52, 0, 0, 172)
+revertBtn.Size = UDim2.new(0.44, 0, 0, 24); revertBtn.Position = UDim2.new(0.52, 0, 0, 224)
 revertBtn.BackgroundColor3 = THEME.button; revertBtn.BackgroundTransparency = 0.1; revertBtn.Text = "REVERT"
 revertBtn.TextColor3 = Color3.fromRGB(255, 120, 120); revertBtn.Font = UI_FONT; revertBtn.TextSize = 12
 revertBtn.AutoButtonColor = false; revertBtn.ZIndex = 2; revertBtn.Parent = stealthPanel
@@ -1528,13 +1530,13 @@ revertStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; revertStroke.Parent 
 decorateButton(revertBtn)
 
 local stealthNote = Instance.new("TextLabel")
-stealthNote.Size = UDim2.new(0.92, 0, 0, 56); stealthNote.Position = UDim2.new(0.04, 0, 0, 204); stealthNote.BackgroundTransparency = 1
+stealthNote.Size = UDim2.new(0.92, 0, 0, 56); stealthNote.Position = UDim2.new(0.04, 0, 0, 256); stealthNote.BackgroundTransparency = 1
 stealthNote.Font = UI_FONT; stealthNote.TextSize = 11; stealthNote.TextWrapped = true; stealthNote.TextColor3 = Color3.fromRGB(150, 160, 190)
 stealthNote.TextXAlignment = Enum.TextXAlignment.Left; stealthNote.TextYAlignment = Enum.TextYAlignment.Top
 stealthNote.Text = "INVISIBILITY, FLY and FREECAM only affect your own client, as explained above. LARP copies a chosen username's avatar onto your own character using Roblox's normal avatar-loading system; it is visible only on your own screen, and the real player is completely unaffected."
 stealthNote.ZIndex = 2; stealthNote.Parent = stealthPanel
 
-local _, backBtn = shared.createAbsolutePositionedButton("StealthBack", "BACK", 264, false, stealthPanel, nil)
+local _, backBtn = shared.createAbsolutePositionedButton("StealthBack", "BACK", 316, false, stealthPanel, nil)
 
 linkInputTouch(btnRefs.stealthMenu[2], function()
 	if not shared.menuExpanded or activePanel ~= "extras" then return end
@@ -1777,6 +1779,10 @@ bindAction(flyBtn, flyEmu, function()
 	shared.flyEnabled = not shared.flyEnabled
 	if shared.flyEnabled then shared.spectateEnabled = false end
 end)
+bindAction(freecamBtn, freecamEmu, function()
+	shared.freecamEnabled = not shared.freecamEnabled
+	if shared.freecamEnabled then shared.spectateEnabled = false end
+end)
 end
 
 do
@@ -1810,10 +1816,6 @@ RunService:BindToRenderStep("QuantumCamlockFreecam", Enum.RenderPriority.Camera.
 	camera.CFrame = CFrame.new(freecamPos) * rot
 end)
 
-bindAction(freecamBtn, freecamEmu, function()
-	shared.freecamEnabled = not shared.freecamEnabled
-	if shared.freecamEnabled then shared.spectateEnabled = false end
-end)
 end
 
 do
