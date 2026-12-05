@@ -81,6 +81,8 @@ shared.espTracersEnabled = false
 shared.antiAfkEnabled = false
 shared.compassEnabled = false
 shared.statsEnabled = false
+shared.radarSize = 110
+shared.compassScale = 1.0
 shared.friendCheckEnabled = false; shared.wallCheckEnabled = false; shared.teamCheckEnabled = false
 shared.wallEspEnabled = false
 shared.crosshairEnabled = true; shared.espMasterEnabled = true
@@ -120,7 +122,7 @@ local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitbo
 	"friendCheckEnabled", "targetMode", "lockModalityIndex", "targetPartIndex",
 	"hitboxExpanded", "autolockEnabled", "modifiersActive", "walkSpeedValue", "jumpPowerValue", "triggerbotEnabled",
 	"clickPosX", "clickPosY", "clickPosSet", "triggerFireRate", "invisibleEnabled", "flyEnabled", "freecamEnabled", "radarEnabled", "disguiseUsername",
-	"ignoreUsername", "espTracersEnabled", "antiAfkEnabled", "compassEnabled", "statsEnabled", "noclipSpeed"}
+	"ignoreUsername", "espTracersEnabled", "antiAfkEnabled", "compassEnabled", "statsEnabled", "noclipSpeed", "radarSize", "compassScale"}
 
 function shared.isWallBetween(part)
 	local res = workspace:Raycast(camera.CFrame.Position, part.Position - camera.CFrame.Position, shared.wallCheckParams)
@@ -720,7 +722,7 @@ extrasScrollPanel.ZIndex = 1
 extrasScrollPanel.Visible = false
 extrasScrollPanel.ScrollBarThickness = 4
 extrasScrollPanel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 130)
-extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 1032)
+extrasScrollPanel.CanvasSize = UDim2.new(0, 0, 0, 1100)
 extrasScrollPanel.Parent = mainFrame
 table.insert(shared.themeBackgrounds, extrasScrollPanel)
 local extrasCorner = Instance.new("UICorner"); extrasCorner.CornerRadius = UDim.new(0, 4); extrasCorner.Parent = extrasScrollPanel; addGradient(extrasScrollPanel)
@@ -878,7 +880,9 @@ local function buildSliderAbsoluteFramework(name, text, min, max, current, yOffs
 		elseif name == "EspAlphaSlider" then shared.ESP_TRANSPARENCY = val; label.Text = "ESP TRANSPARENCY: " .. string.format("%.2f", val)
 		elseif name == "EspDistSlider" then shared.ESP_MAX_DISTANCE = math.floor(val); label.Text = "ESP MAX DISTANCE: " .. shared.ESP_MAX_DISTANCE .. " studs"
 		elseif name == "FireRateSlider" then shared.triggerFireRate = val; label.Text = "FIRE RATE: " .. string.format("%.2f", val) .. "s"
-		elseif name == "NoclipSpeedSlider" then shared.noclipSpeed = val; label.Text = "NOCLIP SPEED: " .. math.floor(val) .. " studs/s" end
+		elseif name == "NoclipSpeedSlider" then shared.noclipSpeed = val; label.Text = "NOCLIP SPEED: " .. math.floor(val) .. " studs/s"
+		elseif name == "RadarSizeSlider" then shared.radarSize = val; label.Text = "RADAR SIZE: " .. math.floor(val) .. "px"
+		elseif name == "CompassSizeSlider" then shared.compassScale = val; label.Text = "COMPASS SIZE: " .. string.format("%.1f", val) .. "x" end
 	end
 	local function update(pos)
 		local pct = math.clamp((pos.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
@@ -906,10 +910,12 @@ buildSliderAbsoluteFramework("EspAlphaSlider", "ESP TRANSPARENCY", 0, 1, shared.
 buildSliderAbsoluteFramework("EspDistSlider", "ESP MAX DISTANCE", 50, 10000, shared.ESP_MAX_DISTANCE, 676)
 buildSliderAbsoluteFramework("FireRateSlider", "FIRE RATE", 0.05, 1, shared.triggerFireRate, 710)
 buildSliderAbsoluteFramework("NoclipSpeedSlider", "NOCLIP SPEED", 10, 200, shared.noclipSpeed, 746)
+buildSliderAbsoluteFramework("RadarSizeSlider", "RADAR SIZE", 60, 220, shared.radarSize, 780)
+buildSliderAbsoluteFramework("CompassSizeSlider", "COMPASS SIZE", 0.6, 2, shared.compassScale, 814)
 local sectionDivider = Instance.new("Frame")
 sectionDivider.Size = UDim2.new(0.92, 0, 0, 1); sectionDivider.Position = UDim2.new(0.04, 0, 0, 428)
 sectionDivider.BackgroundColor3 = THEME.stroke; sectionDivider.BorderSizePixel = 0; sectionDivider.ZIndex = 1; sectionDivider.Parent = extrasScrollPanel
-local _, unloadBtn, unloadEmu = shared.createAbsolutePositionedButton("UnloadScript", "UNLOAD SCRIPT", 992, false, extrasScrollPanel, nil)
+local _, unloadBtn, unloadEmu = shared.createAbsolutePositionedButton("UnloadScript", "UNLOAD SCRIPT", 1060, false, extrasScrollPanel, nil)
 unloadBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
 
 local centerCrosshairContainer = Instance.new("Frame"); centerCrosshairContainer.Name = "CenterCrosshairContainer"
@@ -1132,7 +1138,7 @@ linkInputTouch(shared.extendButton, function()
 	shared.menuExpanded = true; extendBtn.Visible = false; extrasScrollPanel.Visible = true; activePanel = "extras"
 	if shared.configButton then shared.configButton.Visible = false end
 	local viewH = camera.ViewportSize.Y
-	local panelH = math.max(150, math.min(650, viewH - 20))
+	local panelH = math.max(150, math.min(720, viewH - 20))
 	extrasScrollPanel.Size = UDim2.new(0, 290, 0, panelH)
 	local yOff = sidePanelYOffset(panelH)
 	local openTween = TweenService:Create(extrasScrollPanel, tweenInfo, {Position = UDim2.new(0, -295, 0, yOff)})
@@ -1735,29 +1741,43 @@ localPlayer.CharacterAdded:Connect(function(char)
 	end
 end)
 
+local lastSpectateTarget = nil
 RunService:BindToRenderStep("QuantumCamlockSpectate", Enum.RenderPriority.Camera.Value + 2, function()
 	if GEN ~= shared.__camlockGen or not shared.spectateEnabled then return end
 	if workspace.CurrentCamera then camera = workspace.CurrentCamera end
 	local char = shared.spectateTarget
-	if not (char and char.Parent) then
+	-- drop a target that died, left, or is no longer in ESP range, so a fresh one gets picked below
+	if char then
+		local stillValid = false
 		for _, data in pairs(shared.activeEspStorage) do
-			if data.kind ~= "object" and data.characterLink and data.characterLink.Parent then
-				shared.spectateTarget = data.characterLink; break
+			if data.characterLink == char and data.characterLink.Parent and data.visible ~= false then stillValid = true break end
+		end
+		if not stillValid then char = nil; shared.spectateTarget = nil end
+	end
+	if not char then
+		for _, data in pairs(shared.activeEspStorage) do
+			if data.kind ~= "object" and data.visible ~= false and data.characterLink and data.characterLink.Parent then
+				char = data.characterLink; shared.spectateTarget = char; break
 			end
 		end
-		return
+		if not char then return end
 	end
 	local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
 	if not root then return end
 	local behind = root.CFrame.LookVector * -12 + Vector3.new(0, 6, 0)
 	local desired = CFrame.new(root.Position + behind, root.Position + Vector3.new(0, 2, 0))
-	camera.CFrame = camera.CFrame:Lerp(desired, 0.12)
+	if char ~= lastSpectateTarget then
+		camera.CFrame = desired -- snap immediately on a new target instead of panning through the map to reach them
+		lastSpectateTarget = char
+	else
+		camera.CFrame = camera.CFrame:Lerp(desired, 0.12)
+	end
 end)
 
 linkInputTouch(spectateNextBtn, function()
 	local candidates = {}
 	for _, data in pairs(shared.activeEspStorage) do
-		if data.kind ~= "object" and data.characterLink and data.characterLink.Parent then
+		if data.kind ~= "object" and data.visible ~= false and data.characterLink and data.characterLink.Parent then
 			table.insert(candidates, data.characterLink)
 		end
 	end
@@ -1771,7 +1791,10 @@ end)
 
 bindAction(spectateBtn, spectateEmu, function()
 	shared.spectateEnabled = not shared.spectateEnabled
-	if shared.spectateEnabled then shared.freecamEnabled = false end
+	if shared.spectateEnabled then
+		shared.freecamEnabled = false
+		shared.locked = false; shared.target = nil -- don't let CORE LOCK fight SPECTATE over the camera
+	end
 end)
 
 bindAction(invisBtn, invisEmu, function() shared.invisibleEnabled = not shared.invisibleEnabled end)
@@ -2049,7 +2072,7 @@ end
 do
 local RADAR_RANGE = 150
 local radarFrame = Instance.new("Frame")
-radarFrame.Name = "RadarFrame"; radarFrame.Size = UDim2.new(0, 110, 0, 110)
+radarFrame.Name = "RadarFrame"; radarFrame.Size = UDim2.new(0, shared.radarSize, 0, shared.radarSize)
 radarFrame.AnchorPoint = Vector2.new(0, 1); radarFrame.Position = UDim2.new(0, 24, 1, -24)
 radarFrame.BackgroundColor3 = Color3.fromRGB(6, 7, 14); radarFrame.BackgroundTransparency = 0.25
 radarFrame.Visible = false; radarFrame.ZIndex = 6; radarFrame.Parent = screenGui
@@ -2096,6 +2119,9 @@ RunService.RenderStepped:Connect(function()
 	if GEN ~= shared.__camlockGen then return end
 	radarFrame.Visible = shared.radarEnabled
 	if not shared.radarEnabled then return end
+	if radarFrame.Size.X.Offset ~= shared.radarSize then
+		radarFrame.Size = UDim2.new(0, shared.radarSize, 0, shared.radarSize)
+	end
 
 	local root = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
 	if not root then return end
@@ -2132,11 +2158,11 @@ end
 
 do
 local extraDivider = Instance.new("Frame")
-extraDivider.Size = UDim2.new(0.92, 0, 0, 1); extraDivider.Position = UDim2.new(0.04, 0, 0, 786)
+extraDivider.Size = UDim2.new(0.92, 0, 0, 1); extraDivider.Position = UDim2.new(0.04, 0, 0, 854)
 extraDivider.BackgroundColor3 = THEME.stroke; extraDivider.BorderSizePixel = 0; extraDivider.ZIndex = 1; extraDivider.Parent = extrasScrollPanel
 
 local ignoreBox = Instance.new("TextBox")
-ignoreBox.Size = UDim2.new(0.92, 0, 0, 24); ignoreBox.Position = UDim2.new(0.04, 0, 0, 794)
+ignoreBox.Size = UDim2.new(0.92, 0, 0, 24); ignoreBox.Position = UDim2.new(0.04, 0, 0, 862)
 ignoreBox.BackgroundColor3 = THEME.button; ignoreBox.BackgroundTransparency = 0.1
 ignoreBox.Font = UI_FONT; ignoreBox.TextSize = 11; ignoreBox.ClearTextOnFocus = false
 ignoreBox.PlaceholderText = "Ignore this username (optional)"; ignoreBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 125)
@@ -2149,12 +2175,12 @@ ignoreBox.FocusLost:Connect(function()
 	shared.ignoreUsername = ignoreBox.Text:match("^%s*(.-)%s*$")
 end)
 
-local _, tracersBtn, tracersEmu = shared.createAbsolutePositionedButton("TracersToggle", "ESP TRACERS: OFF", 826, true, extrasScrollPanel, "espTracersEnabled", "ESP TRACERS")
-local _, afkBtn, afkEmu = shared.createAbsolutePositionedButton("AfkToggle", "ANTI-AFK: OFF", 852, true, extrasScrollPanel, "antiAfkEnabled", "ANTI-AFK")
-local _, compassBtn, compassEmu = shared.createAbsolutePositionedButton("CompassToggle", "COMPASS: OFF", 878, true, extrasScrollPanel, "compassEnabled", "COMPASS")
-local _, statsBtn, statsEmu = shared.createAbsolutePositionedButton("StatsToggle", "FPS / PING: OFF", 904, true, extrasScrollPanel, "statsEnabled", "FPS / PING")
-local _, saveWaypointBtn = shared.createAbsolutePositionedButton("SaveWaypoint", "SAVE WAYPOINT", 930, false, extrasScrollPanel, nil)
-local _, tpWaypointBtn = shared.createAbsolutePositionedButton("TpWaypoint", "TELEPORT TO WAYPOINT", 956, false, extrasScrollPanel, nil)
+local _, tracersBtn, tracersEmu = shared.createAbsolutePositionedButton("TracersToggle", "ESP TRACERS: OFF", 894, true, extrasScrollPanel, "espTracersEnabled", "ESP TRACERS")
+local _, afkBtn, afkEmu = shared.createAbsolutePositionedButton("AfkToggle", "ANTI-AFK: OFF", 920, true, extrasScrollPanel, "antiAfkEnabled", "ANTI-AFK")
+local _, compassBtn, compassEmu = shared.createAbsolutePositionedButton("CompassToggle", "COMPASS: OFF", 946, true, extrasScrollPanel, "compassEnabled", "COMPASS")
+local _, statsBtn, statsEmu = shared.createAbsolutePositionedButton("StatsToggle", "FPS / PING: OFF", 972, true, extrasScrollPanel, "statsEnabled", "FPS / PING")
+local _, saveWaypointBtn = shared.createAbsolutePositionedButton("SaveWaypoint", "SAVE WAYPOINT", 998, false, extrasScrollPanel, nil)
+local _, tpWaypointBtn = shared.createAbsolutePositionedButton("TpWaypoint", "TELEPORT TO WAYPOINT", 1024, false, extrasScrollPanel, nil)
 
 bindAction(tracersBtn, tracersEmu, function() shared.espTracersEnabled = not shared.espTracersEnabled end)
 bindAction(afkBtn, afkEmu, function() shared.antiAfkEnabled = not shared.antiAfkEnabled end)
@@ -2226,6 +2252,8 @@ RunService.RenderStepped:Connect(function()
 	if GEN ~= shared.__camlockGen then return end
 	compassLabel.Visible = shared.compassEnabled
 	if not shared.compassEnabled then return end
+	compassLabel.Size = UDim2.new(0, 140 * shared.compassScale, 0, 20 * shared.compassScale)
+	compassLabel.TextSize = 12 * shared.compassScale
 	local look = camera.CFrame.LookVector
 	local angle = math.deg(math.atan2(look.X, -look.Z)) % 360
 	local idx = math.floor((angle / 22.5) + 0.5) % 16 + 1
