@@ -112,6 +112,7 @@ shared.keybindBoxes = {}
 local textSyncList = {}
 local colorManagedButtons = {}
 local customKeybindRegistry = {}
+local btnRefs = {}
 
 local HttpService = game:GetService("HttpService")
 local SAVED_KEYS = {"FOV_RADIUS", "SMOOTHNESS_VALUE", "PREDICTION_VALUE", "hitboxSizeValue", "ESP_TRANSPARENCY", "ESP_MAX_DISTANCE",
@@ -822,21 +823,21 @@ local stroke8 = Instance.new("UIStroke"); stroke8.Color = THEME.stroke; stroke8.
 stroke8.ZIndex = 5; stroke8.Parent = shared.dragHandleButton
 
 local _, modeBtn, modeEmu = shared.createAbsolutePositionedButton("ModeToggle", "MODE: PLAYERS", 8, true, extrasScrollPanel, nil)
-local _, crosshairBtn, crosshairEmu = shared.createAbsolutePositionedButton("CrosshairToggle", "CROSSHAIR: ON", 34, true, extrasScrollPanel, "crosshairEnabled", "CROSSHAIR")
-local _, fovBtn, fovEmu = shared.createAbsolutePositionedButton("FovToggle", "FOV: ON", 60, true, extrasScrollPanel, "fovEnabled", "FOV")
-local _, autoLockBtn, autoLockEmu = shared.createAbsolutePositionedButton("AutoLockToggle", "AUTOLOCK: OFF", 86, true, extrasScrollPanel, "autolockEnabled", "AUTOLOCK")
-local _, espMasterBtn, espMasterEmu = shared.createAbsolutePositionedButton("EspMasterToggle", "TACTICAL ESP: ON", 112, true, extrasScrollPanel, "espMasterEnabled", "TACTICAL ESP")
-local _, radarBtn, radarEmu = shared.createAbsolutePositionedButton("RadarToggle", "RADAR: OFF", 138, true, extrasScrollPanel, "radarEnabled", "RADAR")
-local _, wallEspBtn, wallEspEmu = shared.createAbsolutePositionedButton("WallEspToggle", "WALL ESP: OFF", 164, true, extrasScrollPanel, "wallEspEnabled", "WALL ESP")
-local _, wallCheckBtn, wallCheckEmu = shared.createAbsolutePositionedButton("WallCheckToggle", "WALL CHECK: OFF", 190, true, extrasScrollPanel, "wallCheckEnabled", "WALL CHECK")
-local _, teamCheckBtn, teamCheckEmu = shared.createAbsolutePositionedButton("TeamCheckToggle", "TEAM CHECK: OFF", 216, true, extrasScrollPanel, "teamCheckEnabled", "TEAM CHECK")
-local _, friendCheckBtn, friendCheckEmu = shared.createAbsolutePositionedButton("FriendCheckToggle", "FRIEND CHECK: OFF", 242, true, extrasScrollPanel, "friendCheckEnabled", "FRIEND CHECK")
-local _, hitboxToggleBtn, hitboxToggleEmu = shared.createAbsolutePositionedButton("HitboxToggle", "EXPAND HITBOX: OFF", 268, true, extrasScrollPanel, "hitboxExpanded", "EXPAND HITBOX")
-local _, modifierBtn, modifierEmu = shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 294, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")
+btnRefs.crosshair = {shared.createAbsolutePositionedButton("CrosshairToggle", "CROSSHAIR: ON", 34, true, extrasScrollPanel, "crosshairEnabled", "CROSSHAIR")}
+btnRefs.fov = {shared.createAbsolutePositionedButton("FovToggle", "FOV: ON", 60, true, extrasScrollPanel, "fovEnabled", "FOV")}
+btnRefs.autoLock = {shared.createAbsolutePositionedButton("AutoLockToggle", "AUTOLOCK: OFF", 86, true, extrasScrollPanel, "autolockEnabled", "AUTOLOCK")}
+btnRefs.espMaster = {shared.createAbsolutePositionedButton("EspMasterToggle", "TACTICAL ESP: ON", 112, true, extrasScrollPanel, "espMasterEnabled", "TACTICAL ESP")}
+btnRefs.radar = {shared.createAbsolutePositionedButton("RadarToggle", "RADAR: OFF", 138, true, extrasScrollPanel, "radarEnabled", "RADAR")}
+btnRefs.wallEsp = {shared.createAbsolutePositionedButton("WallEspToggle", "WALL ESP: OFF", 164, true, extrasScrollPanel, "wallEspEnabled", "WALL ESP")}
+btnRefs.wallCheck = {shared.createAbsolutePositionedButton("WallCheckToggle", "WALL CHECK: OFF", 190, true, extrasScrollPanel, "wallCheckEnabled", "WALL CHECK")}
+btnRefs.teamCheck = {shared.createAbsolutePositionedButton("TeamCheckToggle", "TEAM CHECK: OFF", 216, true, extrasScrollPanel, "teamCheckEnabled", "TEAM CHECK")}
+btnRefs.friendCheck = {shared.createAbsolutePositionedButton("FriendCheckToggle", "FRIEND CHECK: OFF", 242, true, extrasScrollPanel, "friendCheckEnabled", "FRIEND CHECK")}
+btnRefs.hitboxToggle = {shared.createAbsolutePositionedButton("HitboxToggle", "EXPAND HITBOX: OFF", 268, true, extrasScrollPanel, "hitboxExpanded", "EXPAND HITBOX")}
+btnRefs.modifier = {shared.createAbsolutePositionedButton("ModifierToggle", "STAT CHANGER: OFF", 294, true, extrasScrollPanel, "modifiersActive", "STAT CHANGER")}
 local _, modalityBtn, modalityEmu = shared.createAbsolutePositionedButton("ModalityToggle", "SNAP DIR: BOTH ACTIVE", 320, true, extrasScrollPanel, nil)
-local _, triggerbotBtn, triggerbotEmu = shared.createAbsolutePositionedButton("TriggerbotToggle", "TRIGGERBOT: OFF", 346, true, extrasScrollPanel, "triggerbotEnabled", "TRIGGERBOT")
+btnRefs.triggerbot = {shared.createAbsolutePositionedButton("TriggerbotToggle", "TRIGGERBOT: OFF", 346, true, extrasScrollPanel, "triggerbotEnabled", "TRIGGERBOT")}
 local _, fireSetBtn = shared.createAbsolutePositionedButton("SetFireButton", "SET CLICK POSITION", 372, false, extrasScrollPanel, nil)
-local _, stealthMenuBtn = shared.createAbsolutePositionedButton("StealthMenuToggle", "STEALTH MENU", 398, false, extrasScrollPanel, nil)
+btnRefs.stealthMenu = {shared.createAbsolutePositionedButton("StealthMenuToggle", "STEALTH MENU", 398, false, extrasScrollPanel, nil)}
 modeBtn.Text = "MODE: " .. shared.targetMode:upper()
 modalityBtn.Text = "SNAP DIR: " .. shared.lockModalityMode
 switchBtn.Text = "AIM MOD: " .. shared.targetPartName:upper()
@@ -1162,22 +1163,22 @@ bindAction(modeBtn, modeEmu, function()
 	shared.clearTargetEsp()
 	if shared.hitboxExpanded then shared.refreshHitboxState() end
 end)
-bindAction(crosshairBtn, crosshairEmu, function() shared.crosshairEnabled = not shared.crosshairEnabled; centerCrosshairContainer.Visible = shared.crosshairEnabled end)
-bindAction(fovBtn, fovEmu, function() shared.fovEnabled = not shared.fovEnabled; shared.fovCircle.Visible = shared.fovEnabled end)
-bindAction(autoLockBtn, autoLockEmu, function() shared.autolockEnabled = not shared.autolockEnabled end)
-bindAction(espMasterBtn, espMasterEmu, function() shared.espMasterEnabled = not shared.espMasterEnabled end)
-bindAction(wallEspBtn, wallEspEmu, function() shared.wallEspEnabled = not shared.wallEspEnabled end)
-bindAction(wallCheckBtn, wallCheckEmu, function() shared.wallCheckEnabled = not shared.wallCheckEnabled end)
-bindAction(teamCheckBtn, teamCheckEmu, function()
+bindAction(btnRefs.crosshair[2], btnRefs.crosshair[3], function() shared.crosshairEnabled = not shared.crosshairEnabled; centerCrosshairContainer.Visible = shared.crosshairEnabled end)
+bindAction(btnRefs.fov[2], btnRefs.fov[3], function() shared.fovEnabled = not shared.fovEnabled; shared.fovCircle.Visible = shared.fovEnabled end)
+bindAction(btnRefs.autoLock[2], btnRefs.autoLock[3], function() shared.autolockEnabled = not shared.autolockEnabled end)
+bindAction(btnRefs.espMaster[2], btnRefs.espMaster[3], function() shared.espMasterEnabled = not shared.espMasterEnabled end)
+bindAction(btnRefs.wallEsp[2], btnRefs.wallEsp[3], function() shared.wallEspEnabled = not shared.wallEspEnabled end)
+bindAction(btnRefs.wallCheck[2], btnRefs.wallCheck[3], function() shared.wallCheckEnabled = not shared.wallCheckEnabled end)
+bindAction(btnRefs.teamCheck[2], btnRefs.teamCheck[3], function()
 	shared.teamCheckEnabled = not shared.teamCheckEnabled
 	if shared.hitboxExpanded then shared.refreshHitboxState() end
 end)
-bindAction(friendCheckBtn, friendCheckEmu, function()
+bindAction(btnRefs.friendCheck[2], btnRefs.friendCheck[3], function()
 	shared.friendCheckEnabled = not shared.friendCheckEnabled
 	if shared.hitboxExpanded then shared.refreshHitboxState() end
 end)
-bindAction(hitboxToggleBtn, hitboxToggleEmu, function() shared.hitboxExpanded = not shared.hitboxExpanded; shared.refreshHitboxState() end)
-bindAction(modifierBtn, modifierEmu, function()
+bindAction(btnRefs.hitboxToggle[2], btnRefs.hitboxToggle[3], function() shared.hitboxExpanded = not shared.hitboxExpanded; shared.refreshHitboxState() end)
+bindAction(btnRefs.modifier[2], btnRefs.modifier[3], function()
 	shared.modifiersActive = not shared.modifiersActive
 	if not shared.modifiersActive then
 		local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
@@ -1535,7 +1536,7 @@ stealthNote.ZIndex = 2; stealthNote.Parent = stealthPanel
 
 local _, backBtn = shared.createAbsolutePositionedButton("StealthBack", "BACK", 264, false, stealthPanel, nil)
 
-linkInputTouch(stealthMenuBtn, function()
+linkInputTouch(btnRefs.stealthMenu[2], function()
 	if not shared.menuExpanded or activePanel ~= "extras" then return end
 	activePanel = "stealth"
 	local hideTween = TweenService:Create(extrasScrollPanel, tweenInfo, {Position = UDim2.new(0, 0, 0, 0)})
@@ -2037,7 +2038,7 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
 
-bindAction(triggerbotBtn, triggerbotEmu, function()
+bindAction(btnRefs.triggerbot[2], btnRefs.triggerbot[3], function()
 	shared.triggerbotEnabled = not shared.triggerbotEnabled
 	if not shared.triggerbotEnabled and heldKind then shared.triggerRelease() end
 end)
@@ -2124,7 +2125,7 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
 
-bindAction(radarBtn, radarEmu, function() shared.radarEnabled = not shared.radarEnabled end)
+bindAction(btnRefs.radar[2], btnRefs.radar[3], function() shared.radarEnabled = not shared.radarEnabled end)
 end
 
 do
